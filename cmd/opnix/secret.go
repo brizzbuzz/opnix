@@ -38,19 +38,12 @@ type secretCommand struct {
 
 func newSecretCommand() *secretCommand {
 	sc := &secretCommand{
-		fs: flag.NewFlagSet("secret", flag.ExitOnError),
+		fs: commandFlags("secret", "secret [options]"),
 	}
 
 	sc.fs.StringVar(&sc.configFile, "config", "secrets.json", "Path to secrets configuration file")
 	sc.fs.StringVar(&sc.outputDir, "output", "secrets", "Directory to store retrieved secrets")
 	sc.fs.StringVar(&sc.tokenFile, "token-file", defaultTokenPath, "Path to file containing 1Password service account token")
-
-	sc.fs.Usage = func() {
-		fmt.Fprintf(sc.fs.Output(), "Usage: opnix secret [options]\n\n")
-		fmt.Fprintf(sc.fs.Output(), "Retrieve and manage secrets from 1Password\n\n")
-		fmt.Fprintf(sc.fs.Output(), "Options:\n")
-		sc.fs.PrintDefaults()
-	}
 
 	sc.loadConfig = config.Load
 	sc.newClient = func(path string) (secrets.SecretClient, error) {

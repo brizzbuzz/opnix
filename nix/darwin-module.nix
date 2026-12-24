@@ -50,7 +50,7 @@ in {
         You can set up the token using the opnix CLI:
           opnix token set
           # or with a custom path:
-          opnix token set -path /path/to/token
+          opnix token set --path /path/to/token
       '';
     };
 
@@ -393,9 +393,9 @@ in {
           ${lib.concatMapStringsSep "\n" (configFile: ''
               echo "Processing config file: ${configFile}"
               ${pkgsWithOverlay.opnix}/bin/opnix secret \
-                -token-file ${cfg.tokenFile} \
-                -config ${configFile} \
-                -output ${cfg.outputDir}
+                --token-file ${cfg.tokenFile} \
+                --config ${configFile} \
+                --output ${cfg.outputDir}
             '')
             allConfigFiles}
         '';

@@ -18,13 +18,13 @@ type tokenCommand struct {
 
 func newTokenCommand() *tokenCommand {
 	tc := &tokenCommand{
-		fs:    flag.NewFlagSet("token", flag.ExitOnError),
+		fs:    commandFlags("token", "token set [--path FILE]"),
 		input: os.Stdin,
 	}
 
 	tc.fs.Func("path", "Token file (default "+defaultTokenPath+")", func(path string) error {
 		if tc.path != "" {
-			return fmt.Errorf("specify -path only once")
+			return fmt.Errorf("specify --path only once")
 		}
 		if strings.TrimSpace(path) == "" {
 			return fmt.Errorf("token path cannot be empty")
@@ -33,18 +33,13 @@ func newTokenCommand() *tokenCommand {
 		return nil
 	})
 
-	tc.fs.Usage = func() {
-		fmt.Fprintf(tc.fs.Output(), "Usage: opnix token set [-path FILE] or opnix token [-path FILE] set\n")
-		tc.fs.PrintDefaults()
-	}
-
 	return tc
 }
 
 func (t *tokenCommand) Name() string { return t.fs.Name() }
 
 func (t *tokenCommand) Init(args []string) error {
-	// The flag package stops at the first positional argument.
+	// Document only "token set --path FILE", but accept older flags-first calls.
 	setFirst := len(args) > 0 && args[0] == "set"
 	if setFirst {
 		args = args[1:]

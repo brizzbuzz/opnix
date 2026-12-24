@@ -74,7 +74,7 @@ Wire the config into your flake:
 
 The bundled `nix/devshell.nix`:
 
-1. Calls `opnix env -config-json … -format shell` with the Nix-defined configuration.
+1. Calls `opnix env --config-json … --format shell` with the Nix-defined configuration.
 2. Defaults `OPNIX_ENV_TOKEN_FILE` to `$HOME/.config/opnix/token` when unset.
 3. `eval`s the command output to export environment variables.
 
@@ -99,20 +99,20 @@ echo "$API_TOKEN"
 Need a `.env` file?
 
 ```bash
-opnix env -config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' -format dotenv > .env
+opnix env --config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' --format dotenv > .env
 ```
 
 Or a JSON blob for scripting:
 
 ```bash
-opnix env -config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' -format json | jq .
+opnix env --config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' --format json | jq .
 ```
 
 ## Recommended Token Setup
 
 ```bash
-# Run as your own user. Both flag orders are supported.
-opnix token set -path ~/.config/opnix/token
+# Run as your own user.
+opnix token set --path ~/.config/opnix/token
 export OPNIX_ENV_TOKEN_FILE=$HOME/.config/opnix/token
 # Add the export to your shell profile or .envrc for convenience
 ```

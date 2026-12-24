@@ -12,6 +12,7 @@ import (
 func TestTokenSetArguments(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "custom token")
 	for _, args := range [][]string{
+		{"set", "--path", path},
 		{"set", "-path", path},
 		{"-path", path, "set"},
 		{"set", "--path=" + path},
@@ -27,9 +28,20 @@ func TestTokenSetArguments(t *testing.T) {
 	}
 }
 
+func TestTokenHelpShowsCanonicalUsage(t *testing.T) {
+	cmd := newTokenCommand()
+	var help strings.Builder
+	cmd.fs.SetOutput(&help)
+	cmd.fs.Usage()
+	if !strings.HasPrefix(help.String(), "Usage: opnix token set [--path FILE]\n") || strings.Contains(help.String(), " -path") {
+		t.Errorf("unexpected token help: %s", help.String())
+	}
+}
+
 func TestTokenRejectsInvalidArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"unknown"}, {"set", "extra"}, {"set", "-unknown"}, {"set", "-path"},
+		{"set", "--path", "a", "--path", "b"},
 		{"set", "-path="}, {"-path", "a", "set", "-path", "b"},
 		{"set", "-path", "a", "-path", "b"}, {"-path", "a", "-path", "b", "set"},
 	} {
@@ -56,7 +68,7 @@ func TestTokenSetReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := newTokenCommand()
-	if err := cmd.Init([]string{"-path", path, "set"}); err != nil || cmd.path != path {
+	if err := cmd.Init([]string{"set", "--path", path}); err != nil || cmd.path != path {
 		t.Fatal("wrong token destination")
 	}
 	cmd.input = strings.NewReader("synthetic-marker\n")

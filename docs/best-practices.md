@@ -306,9 +306,9 @@ systemd.services.opnix-health-check = {
         exit 1
       fi
       
-      # Check token validity
-      if ! ${pkgs.opnix}/bin/opnix secret -token-file /etc/opnix-token -validate; then
-        echo "ERROR: Token validation failed"
+      # Check local access only, not provider authentication
+      if [ ! -r /etc/opnix-token ] || [ ! -s /etc/opnix-token ]; then
+        echo "ERROR: Token file missing, unreadable or empty"
         exit 1
       fi
       
@@ -381,7 +381,7 @@ services.onepassword-secrets = {
 # 4. Contact information for team members
 
 # Emergency token setup
-sudo opnix token set -path /etc/opnix-emergency-token
+sudo opnix token set --path /etc/opnix-emergency-token
 ```
 
 #### Recovery Testing

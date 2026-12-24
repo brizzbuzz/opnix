@@ -10,11 +10,11 @@
     then null
     else if builtins.isAttrs opnixEnvConfig
     then {
-      flag = "-config-json";
+      flag = "--config-json";
       value = lib.escapeShellArg (builtins.toJSON opnixEnvConfig);
     }
     else {
-      flag = "-config";
+      flag = "--config";
       value = lib.escapeShellArg (toString opnixEnvConfig);
     };
   tokenPath =
@@ -64,10 +64,10 @@ in
               export OPNIX_ENV_TOKEN_FILE="''${HOME}/.config/opnix/token"
             fi
             if [ -n "''${OPNIX_ENV_TOKEN_FILE:-}" ]; then
-              token_args=(-token-file "''${OPNIX_ENV_TOKEN_FILE}")
+              token_args=(--token-file "''${OPNIX_ENV_TOKEN_FILE}")
             fi
 
-            if output="$(${buildOpnix}/bin/opnix env ${configArg.flag} ${configArg.value} -format shell "''${token_args[@]}")"; then
+            if output="$(${buildOpnix}/bin/opnix env ${configArg.flag} ${configArg.value} --format shell "''${token_args[@]}")"; then
               eval "$output"
             else
               echo "WARNING: failed to resolve opnix environment variables" >&2
