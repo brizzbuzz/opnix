@@ -3,8 +3,10 @@ package onepass
 import (
 	"context"
 	stderrors "errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,16 +71,12 @@ func (f fakeSecretsAPI) ResolveAll(ctx context.Context, references []string) (on
 }
 
 func TestGetToken(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "opnix-tests-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "")
+	tmpDir := t.TempDir()
 
 	t.Run("environment token", func(t *testing.T) {
 		expected := "ops_test_token"
-		os.Setenv("OP_SERVICE_ACCOUNT_TOKEN", expected)
-		defer os.Unsetenv("OP_SERVICE_ACCOUNT_TOKEN")
+		t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", expected)
 
 		got, err := GetToken("")
 		if err != nil {
@@ -103,10 +101,14 @@ func TestGetToken(t *testing.T) {
 		if got != expected {
 			t.Errorf("Expected token %q, got %q", expected, got)
 		}
+
+		t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "environment-token")
+		if got, err := GetToken(tokenFile); err != nil || got != "environment-token" {
+			t.Fatal("environment token should take precedence over an existing token file")
+		}
 	})
 
 	t.Run("no token", func(t *testing.T) {
-		os.Unsetenv("OP_SERVICE_ACCOUNT_TOKEN")
 		_, err := GetToken("")
 		if err == nil {
 			t.Error("Expected error when no token provided")
@@ -114,8 +116,7 @@ func TestGetToken(t *testing.T) {
 	})
 
 	t.Run("invalid token file", func(t *testing.T) {
-		os.Unsetenv("OP_SERVICE_ACCOUNT_TOKEN")
-		_, err := GetToken("/nonexistent/file")
+		_, err := GetToken(filepath.Join(tmpDir, "missing"))
 		if err == nil {
 			t.Error("Expected error with invalid token file")
 		}
@@ -128,10 +129,9 @@ func TestNewClientRetriesTransientInitializationFailures(t *testing.T) {
 	t.Cleanup(func() {
 		newSDKClient = originalNewSDKClient
 		retrySleep = originalRetrySleep
-		os.Unsetenv("OP_SERVICE_ACCOUNT_TOKEN")
 	})
 
-	os.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "ops_test_token")
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "ops_test_token")
 	retrySleep = func(_ time.Duration) {}
 
 	attempts := 0
@@ -164,6 +164,31 @@ func TestNewClientRetriesTransientInitializationFailures(t *testing.T) {
 
 	if secret != "resolved:op://vault/item/field" {
 		t.Fatalf("unexpected secret %q", secret)
+	}
+}
+
+func TestResolveSecretsBatchesFields(t *testing.T) {
+	refs := []string{"op://Example/Service/user", "op://Example/Service/password"}
+	calls := 0
+	client := &Client{
+		secrets: fakeSecretsAPI{resolveAll: func(_ context.Context, got []string) (onepassword.ResolveAllResponse, error) {
+			calls++
+			if !slices.Equal(got, refs) {
+				t.Fatalf("unexpected batch: %v", got)
+			}
+			return onepassword.ResolveAllResponse{IndividualResponses: map[string]onepassword.Response[onepassword.ResolvedReference, onepassword.ResolveReferenceError]{
+				refs[0]: {Content: &onepassword.ResolvedReference{Secret: "first"}},
+				refs[1]: {Content: &onepassword.ResolvedReference{Secret: "second"}},
+			}}, nil
+		}},
+	}
+
+	got, err := client.ResolveSecrets(refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || !maps.Equal(got, map[string]string{refs[0]: "first", refs[1]: "second"}) {
+		t.Fatalf("expected both fields from one SDK call, got %d calls and %d fields", calls, len(got))
 	}
 }
 
