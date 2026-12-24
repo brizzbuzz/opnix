@@ -235,50 +235,21 @@ func (hs *HashStore) calculateHash(filePath string) (string, error) {
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-// HasChanged checks if a secret has changed since last deployment
-func (hs *HashStore) hasChanged(filePath string) (bool, error) {
-	// Calculate current hash
-	currentHash, err := hs.calculateHash(filePath)
+// observe compares the current content with the last accepted checkpoint.
+// Reading a change must not acknowledge it.
+func (hs *HashStore) observe(path string) (SecretHash, bool, error) {
+	digest, err := hs.calculateHash(path)
 	if err != nil {
-		return false, err
+		return SecretHash{}, false, err
 	}
-
-	// Get file info for modification time
-	fileInfo, err := os.Stat(filePath)
+	if previous, ok := hs.Hashes[path]; ok && previous.Hash == digest {
+		return previous, false, nil
+	}
+	info, err := os.Stat(path)
 	if err != nil {
-		return false, errors.FileOperationError(
-			"Getting file info",
-			filePath,
-			"Failed to get file information",
-			err,
-		)
+		return SecretHash{}, false, errors.FileOperationError("Getting file info", path, "Failed to get file information", err)
 	}
-
-	// Check if we have a previous hash
-	previousHash, exists := hs.Hashes[filePath]
-	if !exists {
-		// First time seeing this file - it's "changed"
-		hs.Hashes[filePath] = SecretHash{
-			Path:         filePath,
-			Hash:         currentHash,
-			LastModified: fileInfo.ModTime(),
-		}
-		return true, nil
-	}
-
-	// Compare hashes
-	if previousHash.Hash != currentHash {
-		// Content changed - update stored hash
-		hs.Hashes[filePath] = SecretHash{
-			Path:         filePath,
-			Hash:         currentHash,
-			LastModified: fileInfo.ModTime(),
-		}
-		return true, nil
-	}
-
-	// No change detected
-	return false, nil
+	return SecretHash{Path: path, Hash: digest, LastModified: info.ModTime()}, true, nil
 }
 
 // ExtractServiceActions extracts service actions from secret configuration
@@ -347,159 +318,6 @@ func (m *Manager) ExtractServiceActions(secret config.Secret, secretName string)
 // ProcessSecretChanges processes secrets and determines which services need restart
 func (m *Manager) ProcessSecretChanges(secrets []config.Secret, secretPaths map[string]string) error {
 	return m.ProcessOutputChanges(SecretOutputs(secrets, secretPaths))
-}
-
-// ProcessOutputChanges processes secret and template outputs together.
-func (m *Manager) ProcessOutputChanges(outputs []Output) error {
-	if !m.config.Enable {
-		return nil
-	}
-
-	var changedSecrets []string
-	var changedServiceActions []ServiceAction
-	var configuredServiceActions []ServiceAction
-
-	// Check each secret for changes
-	for _, output := range outputs {
-		secretName := output.Name
-
-		actions, err := m.ExtractServiceActions(config.Secret{Services: output.Services}, secretName)
-		if err != nil {
-			if m.config.ErrorHandling.ContinueOnError {
-				fmt.Fprintf(os.Stderr, "WARNING: Failed to extract service actions for %s: %v\n", secretName, err)
-				continue
-			}
-			return err
-		}
-		configuredServiceActions = append(configuredServiceActions, actions...)
-
-		// Get the actual file path for this secret
-		secretPath := output.Path
-		if secretPath == "" {
-			continue
-		}
-
-		// Check if change detection is enabled
-		hasChanged := true // Default to always changed if detection disabled
-		if m.config.ChangeDetection.Enable && m.hashStore != nil {
-			var err error
-			hasChanged, err = m.hashStore.hasChanged(secretPath)
-			if err != nil {
-				if m.config.ErrorHandling.ContinueOnError {
-					fmt.Fprintf(os.Stderr, "WARNING: Failed to check changes for %s: %v\n", secretName, err)
-					continue
-				}
-				return err
-			}
-		}
-
-		if hasChanged {
-			changedSecrets = append(changedSecrets, secretName)
-			changedServiceActions = append(changedServiceActions, actions...)
-		}
-	}
-
-	// Save hash store if we have changes and change detection is enabled
-	if len(changedSecrets) > 0 && m.config.ChangeDetection.Enable && m.hashStore != nil {
-		if err := m.hashStore.save(); err != nil {
-			fmt.Fprintf(os.Stderr, "WARNING: Failed to save hash store: %v\n", err)
-		}
-	}
-
-	if len(changedServiceActions) > 0 {
-		fmt.Printf("INFO: Processing %d changed secrets: %v\n", len(changedSecrets), changedSecrets)
-	}
-
-	recoveryActions, err := m.collectRecoveryActions(configuredServiceActions, changedServiceActions)
-	if err != nil {
-		return err
-	}
-
-	allServiceActions := append(changedServiceActions, recoveryActions...)
-	if len(allServiceActions) > 0 {
-		return m.processServiceActions(allServiceActions)
-	}
-
-	fmt.Printf("INFO: No secret changes detected, skipping service restarts\n")
-	return nil
-}
-
-func (m *Manager) collectRecoveryActions(configuredActions, _ []ServiceAction) ([]ServiceAction, error) {
-	var recoveryActions []ServiceAction
-	for _, action := range configuredActions {
-		recoverService, err := m.shouldRecoverService(action.Name)
-		if err != nil {
-			if m.config.ErrorHandling.ContinueOnError {
-				fmt.Fprintf(os.Stderr, "WARNING: Failed to determine recovery state for %s: %v\n", action.Name, err)
-				continue
-			}
-			return nil, err
-		}
-		if !recoverService {
-			continue
-		}
-
-		recoveryAction := action
-		recoveryAction.Start = true
-		recoveryAction.Restart = false
-		recoveryAction.Signal = ""
-		recoveryActions = append(recoveryActions, recoveryAction)
-	}
-
-	if len(recoveryActions) > 0 {
-		var serviceNames []string
-		for _, action := range recoveryActions {
-			serviceNames = append(serviceNames, action.Name)
-		}
-		fmt.Printf("INFO: Recovering %d services after successful secret processing: %v\n", len(recoveryActions), serviceNames)
-	}
-
-	return recoveryActions, nil
-}
-
-// processServiceActions executes the required service actions
-func (m *Manager) processServiceActions(actions []ServiceAction) error {
-	// Group actions by service to avoid duplicate operations
-	serviceActions := make(map[string]ServiceAction)
-	for _, action := range actions {
-		// Start wins over restart/reload because try-restart is a no-op for inactive units.
-		if existing, exists := serviceActions[action.Name]; exists {
-			if existing.Start {
-				continue
-			}
-
-			if action.Start {
-				serviceActions[action.Name] = action
-			} else if action.Restart && !existing.Restart {
-				serviceActions[action.Name] = action
-			}
-		} else {
-			serviceActions[action.Name] = action
-		}
-	}
-
-	// Execute actions with retry logic
-	var failures []string
-	for serviceName, action := range serviceActions {
-		if err := m.executeServiceAction(action); err != nil {
-			failures = append(failures, fmt.Sprintf("%s: %v", serviceName, err))
-
-			if !m.config.ErrorHandling.ContinueOnError {
-				return errors.ServiceError(
-					fmt.Sprintf("Executing service action for %s", serviceName),
-					serviceName,
-					"start/restart/reload",
-					err,
-				)
-			}
-		}
-	}
-
-	if len(failures) > 0 {
-		fmt.Fprintf(os.Stderr, "WARNING: Some service actions failed: %v\n", failures)
-	}
-
-	return nil
 }
 
 // executeServiceAction executes a single service action with retry logic
