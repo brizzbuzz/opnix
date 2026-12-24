@@ -153,7 +153,7 @@ OpNix V1 introduces significant reliability improvements:
 - **Graceful Degradation**: Missing tokens won't break system boot
 - **Service Integration**: Automatic service dependencies and restart management
 - **Change Detection**: Only update secrets when content actually changes
-- **Error Recovery**: Rollback capabilities and comprehensive error handling
+- **Error Recovery**: [Per-file replacement and refresh failure recovery](./configuration-reference.md#what-remains-after-a-failed-refresh), without batch rollback
 
 ### Security Model
 
