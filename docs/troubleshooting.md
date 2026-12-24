@@ -264,7 +264,7 @@ INFO: Make sure the system token can be accessed by your user
 3. **Set up user token:**
    ```bash
    mkdir -p ~/.config/opnix
-   opnix token set -path ~/.config/opnix/token
+   opnix token set --path ~/.config/opnix/token
    chmod 600 ~/.config/opnix/token
    ```
 

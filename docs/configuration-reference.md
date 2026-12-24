@@ -772,16 +772,16 @@ Resolve environment variables on demand:
 
 ```bash
 # Inline JSON for quick scripting
-opnix env -config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}'
+opnix env --config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}'
 
 # Emit dotenv-compatible output
-opnix env -config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' -format dotenv
+opnix env --config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' --format dotenv
 
 # Produce a JSON object
-opnix env -config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' -format json
+opnix env --config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' --format json
 ```
 
-The command reads tokens from `OP_SERVICE_ACCOUNT_TOKEN` or `-token-file` just like `opnix secret`. Static `value` entries do not require a token.
+The command reads tokens from `OP_SERVICE_ACCOUNT_TOKEN` or `--token-file` just like `opnix secret`. Static `value` entries do not require a token.
 
 ### Devshell Integration
 
@@ -817,7 +817,7 @@ Recommended token workflow for devshells:
 
 ```bash
 mkdir -p ~/.config/opnix
-opnix token -path ~/.config/opnix/token set
+opnix token set --path ~/.config/opnix/token
 chmod 600 ~/.config/opnix/token
 export OPNIX_ENV_TOKEN_FILE=$HOME/.config/opnix/token
 # or add the export to your shell profile/direnv

@@ -111,7 +111,7 @@ in {
         You can set up the token using the opnix CLI:
           opnix token set
           # or with a custom path:
-          opnix token set -path /path/to/token
+          opnix token set --path /path/to/token
       '';
     };
 
@@ -323,9 +323,9 @@ in {
         ${lib.concatMapStringsSep "\n" (configFile: ''
             echo "Processing config file: ${configFile}"
             $DRY_RUN_CMD ${pkgsWithOverlay.opnix}/bin/opnix secret \
-              -token-file ${lib.escapeShellArg cfg.tokenFile} \
-              -config ${configFile} \
-              -output "$HOME"
+              --token-file ${lib.escapeShellArg cfg.tokenFile} \
+              --config ${configFile} \
+              --output "$HOME"
           '')
           allConfigFiles}
       '';

@@ -449,7 +449,7 @@ groups $USER
 mkdir -p ~/.config/opnix
 
 # Set the token (you'll be prompted for it)
-opnix token set -path ~/.config/opnix/token
+opnix token set --path ~/.config/opnix/token
 
 # Verify token permissions
 ls -la ~/.config/opnix/token

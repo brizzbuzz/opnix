@@ -206,18 +206,14 @@ home-manager switch --flake .
 # Set token interactively (recommended)
 sudo opnix token set
 
-# Or set token from environment variable
-export OP_SERVICE_ACCOUNT_TOKEN="your-token-here"
-sudo opnix token set
-
-# Recommended for devshells: store a user-readable copy
-mkdir -p ~/.config/opnix
-sudo opnix token -path ~/.config/opnix/token set
-chmod 600 ~/.config/opnix/token
+# For devshells, run as your own user, without sudo
+opnix token set --path ~/.config/opnix/token
 # Make the devshell discover it automatically
 echo 'export OPNIX_ENV_TOKEN_FILE=$HOME/.config/opnix/token' >> ~/.config/opnix/env.sh
 echo 'source ~/.config/opnix/env.sh' >> ~/.bash_profile   # adjust for your shell
 ```
+
+The command reads one line from standard input. To override the destination, pass `--path FILE` once after `set`. Use a regular file, not a symlink. Each replacement belongs to the user running the command and starts with private permissions (`0600`). NixOS and nix-darwin set the system token to `root:onepassword-secrets` and `0640` when their retrieval scripts run.
 
 ### Step 6: Deploy Your Configuration
 

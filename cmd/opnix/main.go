@@ -29,22 +29,41 @@ func main() {
 	os.Exit(run(os.Args, cmds))
 }
 
-func printUsage(cmds []command) {
+func commandFlags(name, usage string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "Usage: opnix %s\n\n", usage)
+		fs.VisitAll(func(f *flag.Flag) {
+			fmt.Fprintf(fs.Output(), "  --%-14s %s", f.Name, f.Usage)
+			if f.DefValue != "" {
+				fmt.Fprintf(fs.Output(), " (default %s)", f.DefValue)
+			}
+			fmt.Fprintf(fs.Output(), "\n")
+		})
+	}
+	return fs
+}
+
+func printUsage() {
 	fmt.Fprintf(os.Stderr, "Usage: opnix <command> [options]\n\n")
 	fmt.Fprintf(os.Stderr, "Available commands:\n")
-	fmt.Fprintf(os.Stderr, "  secret    Manage and retrieve secrets from 1Password\n")
-	fmt.Fprintf(os.Stderr, "  token     Manage the 1Password service account token\n")
-	fmt.Fprintf(os.Stderr, "  env       Resolve environment variables for development shells\n\n")
-	fmt.Fprintf(os.Stderr, "Use 'opnix <command> -h' for command-specific help\n")
+	fmt.Fprintf(os.Stderr, "  secret     Manage and retrieve secrets from 1Password\n")
+	fmt.Fprintf(os.Stderr, "  token set  Store the 1Password service account token\n")
+	fmt.Fprintf(os.Stderr, "  env        Resolve environment variables for development shells\n\n")
+	fmt.Fprintf(os.Stderr, "Use 'opnix <command> --help' for command-specific help\n")
 }
 
 func run(args []string, cmds []command) int {
 	if len(args) < 2 {
-		printUsage(cmds)
+		printUsage()
 		return 1
 	}
 
 	subcommand := args[1]
+	if subcommand == "--help" || subcommand == "-h" {
+		printUsage()
+		return 0
+	}
 
 	for _, cmd := range cmds {
 		if cmd.Name() == subcommand {
@@ -61,7 +80,7 @@ func run(args []string, cmds []command) int {
 	}
 
 	fmt.Fprintf(os.Stderr, "Unknown command: %s\n", subcommand)
-	printUsage(cmds)
+	printUsage()
 	return 1
 }
 
@@ -150,20 +169,13 @@ type envResult struct {
 
 func newEnvCommand() *envCommand {
 	cmd := &envCommand{
-		fs: flag.NewFlagSet("env", flag.ExitOnError),
+		fs: commandFlags("env", "env [options]"),
 	}
 
 	cmd.fs.StringVar(&cmd.configPath, "config", "", "Path to environment configuration file")
 	cmd.fs.StringVar(&cmd.configJSON, "config-json", "", "Inline environment configuration as JSON")
 	cmd.fs.StringVar(&cmd.tokenFile, "token-file", defaultTokenPath, "Path to file containing 1Password service account token")
 	cmd.fs.StringVar(&cmd.format, "format", "", "Output format: shell (default), dotenv, json")
-
-	cmd.fs.Usage = func() {
-		fmt.Fprintf(cmd.fs.Output(), "Usage: opnix env [options]\n\n")
-		fmt.Fprintf(cmd.fs.Output(), "Resolve environment variables from 1Password references\n\n")
-		fmt.Fprintf(cmd.fs.Output(), "Options:\n")
-		cmd.fs.PrintDefaults()
-	}
 
 	cmd.loadConfig = loadEnvConfig
 	cmd.parseConfig = parseEnvConfigString
@@ -203,7 +215,7 @@ func (e *envCommand) Run() error {
 			"Unsupported format specified",
 			[]string{
 				"Use one of: shell, dotenv, json",
-				"Example: opnix env -format shell",
+				"Example: opnix env --format shell",
 			},
 		)
 	}
@@ -254,7 +266,7 @@ func (e *envCommand) resolveConfig() (*envConfig, error) {
 
 	return nil, errors.ConfigError(
 		"Loading environment configuration",
-		"No environment configuration provided. Use -config, -config-json, OPNIX_ENV_CONFIG, or OPNIX_ENV_CONFIG_JSON.",
+		"No environment configuration provided. Use --config, --config-json, OPNIX_ENV_CONFIG, or OPNIX_ENV_CONFIG_JSON.",
 		nil,
 	)
 }
@@ -363,7 +375,7 @@ func parseEnvConfigString(raw string) (*envConfig, error) {
 			"<empty>",
 			"Environment configuration JSON cannot be empty",
 			[]string{
-				"Provide configuration via -config-json",
+				"Provide configuration via --config-json",
 				"Set OPNIX_ENV_CONFIG_JSON",
 				"Or specify a configuration file path",
 			},
