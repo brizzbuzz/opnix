@@ -2,16 +2,13 @@
   pkgs,
   nixpkgs,
   system,
-  src,
-  vendorHash,
+  buildOpnix,
 }:
 {
   # Run tests
   go-tests = pkgs.buildGoModule {
     pname = "opnix-go-tests";
-    version = "0.12.0";
-    inherit src;
-    inherit vendorHash;
+    inherit (buildOpnix) src version vendorHash;
 
     checkPhase = ''
       go test ./...
@@ -23,9 +20,7 @@
   # Run golangci-lint
   go-lint = pkgs.buildGoModule {
     pname = "opnix-go-lint";
-    version = "0.12.0";
-    inherit src;
-    inherit vendorHash;
+    inherit (buildOpnix) src version vendorHash;
 
     nativeBuildInputs = [pkgs.golangci-lint];
 
@@ -71,7 +66,7 @@
     pkgs.runCommand "opnix-nix-fmt-check"
     {
       nativeBuildInputs = [pkgs.alejandra];
-      inherit src;
+      inherit (buildOpnix) src;
     } ''
       cp -r $src/* .
       alejandra --check .
