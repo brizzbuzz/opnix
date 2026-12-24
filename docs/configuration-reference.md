@@ -261,6 +261,10 @@ window rather than repeated systemd starts.
 - **Variables**: `{service}`, `{environment}`, `{name}`, custom variables from `secrets.<name>.variables`
 - **Example**: `"/etc/secrets/{service}/{environment}/{name}"`
 
+OpNix expands `{variable}` in a secret's `path`, using `pathTemplate` only when the path in the input JSON is empty or omitted. A nonempty path supplied by a module takes precedence. Secret-specific variables override defaults, including in nested values. For example, with `service = "web"` and `dir = "{service}/tls"`, the path `{dir}/{service}.key` becomes `web/tls/web.key`.
+
+Use braces only for complete, nonempty variable names. Missing names, cycles, malformed placeholders and traversal (`..`) fail validation before retrieval or writes. Each path allows up to 256 substitutions (including repeated and nested references) and 4096 expanded bytes before joining the output directory. Filesystem limits may be lower. Flatten nested values if you exceed the substitution limit.
+
 #### `defaults`
 - **Type**: `attrsOf str`
 - **Default**: `{}`

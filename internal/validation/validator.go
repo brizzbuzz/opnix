@@ -86,7 +86,7 @@ func (v *Validator) validateSecret(secret SecretData, secretName string, seenPat
 	}
 
 	// Validate path and resolve final path
-	finalPath, err := v.resolvePath(secret.Path, secret.PathTemplate, secret.Variables, secret.Defaults, secretName)
+	finalPath, err := ResolvePath(secret.Path, secret.PathTemplate, secret.Variables, secret.Defaults, secretName)
 	if err != nil {
 		return err
 	}
@@ -149,84 +149,75 @@ func (v *Validator) validateFileReference(reference, secretName string) error {
 	return nil
 }
 
-// resolvePath resolves the final path using templates and variables
-func (v *Validator) resolvePath(path, pathTemplate string, variables, defaults map[string]string, secretName string) (string, error) {
-	// If path is explicitly set, use it directly
-	if path != "" {
-		return v.substituteVariables(path, variables, defaults, secretName)
+// ResolvePath expands an explicit secret path or its fallback template.
+// Only variables on the current expansion chain are cyclic; siblings may repeat.
+func ResolvePath(path, pathTemplate string, variables, defaults map[string]string, secretName string) (string, error) {
+	if path == "" {
+		path = pathTemplate
 	}
-
-	// If no path template is set, return error
-	if pathTemplate == "" {
-		return "", errors.ConfigValidationError(
-			fmt.Sprintf("%s.path", secretName),
-			"<empty>",
+	if path == "" {
+		return "", errors.ConfigValidationError(secretName+".path", "<empty>",
 			"Path cannot be empty and no pathTemplate is configured",
-			[]string{
-				"Specify a path directly in the secret configuration",
-				"Or configure a pathTemplate at the config level",
-				"Example template: /etc/secrets/{service}/{name}",
-			},
-		)
+			[]string{"Specify a path or configure a pathTemplate"})
 	}
 
-	// Use template to generate path
-	return v.substituteVariables(pathTemplate, variables, defaults, secretName)
-}
-
-// substituteVariables replaces template variables in a path
-func (v *Validator) substituteVariables(template string, variables, defaults map[string]string, secretName string) (string, error) {
-	result := template
-
-	// Create combined variable map (variables override defaults)
-	allVars := make(map[string]string)
-	for k, v := range defaults {
-		allVars[k] = v
-	}
-	for k, v := range variables {
-		allVars[k] = v
-	}
-
-	// Find all template variables {varname}
-	varPattern := regexp.MustCompile(`\{([^}]+)\}`)
-	matches := varPattern.FindAllStringSubmatch(template, -1)
-
-	for _, match := range matches {
-		placeholder := match[0] // {varname}
-		varName := match[1]     // varname
-
-		value, exists := allVars[varName]
-		if !exists {
-			availableVars := make([]string, 0, len(allVars))
-			for k := range allVars {
-				availableVars = append(availableVars, k)
+	const maxPathBytes = 4096
+	const maxSubstitutions = 256
+	var out strings.Builder
+	active := make(map[string]bool)
+	remaining := maxSubstitutions
+	var expand func(string) error
+	expand = func(text string) error {
+		for {
+			literal, tail, found := strings.Cut(text, "{")
+			if strings.Contains(literal, "}") {
+				return errors.ConfigError(secretName+".path", "Unmatched closing brace in path", nil)
 			}
-
-			return "", errors.ConfigValidationError(
-				fmt.Sprintf("%s template variable", secretName),
-				varName,
-				fmt.Sprintf("Template variable '{%s}' not found in variables or defaults", varName),
-				append([]string{
-					fmt.Sprintf("Add '%s' to the secret's variables", varName),
-					fmt.Sprintf("Or add '%s' to config defaults", varName),
-					"Template: " + template,
-				}, fmt.Sprintf("Available variables: %v", availableVars)),
-			)
+			if out.Len()+len(literal) > maxPathBytes {
+				return errors.ConfigError(secretName+".path", fmt.Sprintf("Expanded path exceeds %d bytes", maxPathBytes), nil)
+			}
+			out.WriteString(literal)
+			if !found {
+				return nil
+			}
+			name, rest, closed := strings.Cut(tail, "}")
+			if !closed || name == "" || strings.Contains(name, "{") {
+				return errors.ConfigError(secretName+".path", "Expected a {variable} in path", nil)
+			}
+			if active[name] {
+				return errors.ConfigError(secretName+".path", fmt.Sprintf("Cyclic path variable {%s}", name), nil)
+			}
+			// Bound total work even if every substitution produces an empty string.
+			if remaining == 0 {
+				return errors.ConfigError(secretName+".path", fmt.Sprintf("Path exceeds %d variable substitutions", maxSubstitutions), nil)
+			}
+			remaining--
+			value, ok := variables[name]
+			if !ok {
+				value, ok = defaults[name]
+			}
+			if !ok {
+				return errors.ConfigError(secretName+".path", fmt.Sprintf("Template variable '{%s}' not found in variables or defaults", name), nil)
+			}
+			if err := validateVariableValue(value, name, secretName); err != nil {
+				return err
+			}
+			active[name] = true
+			if err := expand(value); err != nil {
+				return err
+			}
+			delete(active, name)
+			text = rest
 		}
-
-		// Validate variable value doesn't contain path traversal or dangerous patterns
-		if err := v.validateVariableValue(value, varName, secretName); err != nil {
-			return "", err
-		}
-
-		result = strings.ReplaceAll(result, placeholder, value)
 	}
-
-	return result, nil
+	if err := expand(path); err != nil {
+		return "", err
+	}
+	return out.String(), nil
 }
 
 // validateVariableValue validates that a template variable value is safe
-func (v *Validator) validateVariableValue(value, varName, secretName string) error {
+func validateVariableValue(value, varName, secretName string) error {
 	if strings.Contains(value, "..") {
 		return errors.ConfigValidationError(
 			fmt.Sprintf("%s.variables.%s", secretName, varName),
