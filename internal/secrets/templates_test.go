@@ -255,7 +255,7 @@ func TestWriteTemplateReplacementAndCleanup(t *testing.T) {
 	if err != nil || string(data) != "new" {
 		t.Fatalf("destination changed: %q %v", data, err)
 	}
-	entries, err := filepath.Glob(filepath.Join(dir, ".opnix-template-*"))
+	entries, err := filepath.Glob(filepath.Join(dir, ".opnix-output-*"))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("temporary files: %v %v", entries, err)
 	}
@@ -322,7 +322,7 @@ func TestWriteTemplateUnreadableDestinationReplacementFailure(t *testing.T) {
 	if err != nil || string(data) != "old" {
 		t.Fatalf("destination changed: %q %v", data, err)
 	}
-	entries, err := filepath.Glob(filepath.Join(dir, ".opnix-template-*"))
+	entries, err := filepath.Glob(filepath.Join(dir, ".opnix-output-*"))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("temporary files: %v %v", entries, err)
 	}
