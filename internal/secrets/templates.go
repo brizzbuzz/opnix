@@ -75,6 +75,11 @@ func canonicalDestination(path string) (string, error) {
 		if !os.IsNotExist(err) {
 			return "", err
 		}
+		// Only missing directories can be created later. A dangling symlink
+		// already occupies the path, even though EvalSymlinks returned ENOENT.
+		if _, statErr := os.Lstat(parent); !os.IsNotExist(statErr) {
+			return "", err
+		}
 		next := filepath.Dir(parent)
 		if next == parent {
 			return "", err

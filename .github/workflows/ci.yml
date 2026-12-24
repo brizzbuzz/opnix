@@ -6,26 +6,24 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   flake-check:
     name: Nix Flake Check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v24
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            sandbox = false
-            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up networking for Go modules
-        run: |
-          # Ensure we can reach Go module proxy
-          curl -f https://proxy.golang.org/ || echo "Go proxy check failed"
+          enable_kvm: false
+          set_as_trusted_user: false
 
       - name: Run flake check
-        run: nix flake check --impure
+        run: nix flake check --no-update-lock-file
