@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -13,8 +14,15 @@ import (
 	"github.com/brizzbuzz/opnix/internal/config"
 )
 
-type preparedTemplate struct {
+type preparedOutputs struct {
+	secrets, templates []preparedOutput
+}
+
+type preparedOutput struct {
+	name     string
 	path     string
+	symlinks []string
+	services interface{}
 	content  []byte
 	mode     os.FileMode
 	uid, gid int
@@ -89,7 +97,11 @@ func canonicalDestination(path string) (string, error) {
 	}
 }
 
-func (p *Processor) prepare(cfg *config.Config) ([]preparedTemplate, error) {
+func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
+	result := &preparedOutputs{
+		secrets:   make([]preparedOutput, len(cfg.Secrets)),
+		templates: make([]preparedOutput, len(cfg.Templates)),
+	}
 	var paths []string
 	add := func(path string) error {
 		if strings.Contains(path, "..") {
@@ -105,7 +117,7 @@ func (p *Processor) prepare(cfg *config.Config) ([]preparedTemplate, error) {
 		}
 		for _, candidate := range []string{abs, canonical} {
 			for _, prefix := range []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/dev", "/proc", "/sys", "/etc/passwd", "/etc/shadow", "/etc/group"} {
-				if strings.HasPrefix(candidate, prefix) {
+				if strings.HasPrefix(path, prefix) || strings.HasPrefix(candidate, prefix) {
 					return fmt.Errorf("unsafe output path %q", candidate)
 				}
 				resolvedPrefix, err := canonicalDestination(prefix)
@@ -146,7 +158,8 @@ func (p *Processor) prepare(cfg *config.Config) ([]preparedTemplate, error) {
 		} else if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
-		if _, _, _, err := metadata(s.Owner, s.Group, s.Mode); err != nil {
+		mode, uid, gid, err := metadata(s.Owner, s.Group, s.Mode)
+		if err != nil {
 			return nil, err
 		}
 		for _, link := range s.Symlinks {
@@ -154,8 +167,12 @@ func (p *Processor) prepare(cfg *config.Config) ([]preparedTemplate, error) {
 				return nil, err
 			}
 		}
+		result.secrets[i] = preparedOutput{
+			name: fmt.Sprintf("secret[%d]:%s", i, s.Path),
+			path: path, mode: mode, uid: uid, gid: gid,
+			symlinks: slices.Clone(s.Symlinks),
+		}
 	}
-	result := make([]preparedTemplate, len(cfg.Templates))
 	for i, t := range cfg.Templates {
 		path := p.resolveSecretPath(t.Path, t.Name)
 		if err := add(path); err != nil {
@@ -171,7 +188,10 @@ func (p *Processor) prepare(cfg *config.Config) ([]preparedTemplate, error) {
 		if mode&07000 != 0 {
 			return nil, fmt.Errorf("template mode cannot contain special permission bits")
 		}
-		result[i] = preparedTemplate{path: path, mode: mode, uid: uid, gid: gid}
+		result.templates[i] = preparedOutput{
+			name: t.Name, path: path, mode: mode, uid: uid, gid: gid,
+			services: t.Services,
+		}
 	}
 	return result, nil
 }
@@ -193,7 +213,7 @@ func rejectSymlink(path string) error {
 	return nil
 }
 
-func writeTemplate(t preparedTemplate) error {
+func writeTemplate(t preparedOutput) error {
 	if err := rejectSymlink(t.path); err != nil {
 		return err
 	}
