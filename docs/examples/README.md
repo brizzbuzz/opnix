@@ -43,6 +43,18 @@ services.onepassword-secrets.secrets = {
 };
 ```
 
+#### Sharing a Secret Across Paths
+
+Use a single regular file and a symbolic link for each additional name. If migrating from hard links, first identify every name for the file and migrate the aliases. The primary file must have only one hard link before OpNix runs.
+
+```nix
+services.onepassword-secrets.secrets.serviceCredential = {
+  reference = "op://Example/Service/password";
+  path = "/run/secrets/service/password";
+  symlinks = ["/run/secrets/legacy/password"];
+};
+```
+
 #### Custom Path with Service Integration
 ```nix
 services.onepassword-secrets.secrets = {

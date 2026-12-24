@@ -115,7 +115,11 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 		if err != nil {
 			return err
 		}
-		for _, candidate := range []string{abs, canonical} {
+		candidates := []string{abs}
+		if canonical != abs {
+			candidates = append(candidates, canonical)
+		}
+		for _, candidate := range candidates {
 			for _, prefix := range []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/dev", "/proc", "/sys", "/etc/passwd", "/etc/shadow", "/etc/group"} {
 				if strings.HasPrefix(path, prefix) || strings.HasPrefix(candidate, prefix) {
 					return fmt.Errorf("unsafe output path %q", candidate)
@@ -128,13 +132,15 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 					return fmt.Errorf("unsafe output path %q", candidate)
 				}
 			}
-		}
-		for _, previous := range paths {
-			if canonical == previous || strings.HasPrefix(canonical, previous+string(os.PathSeparator)) || strings.HasPrefix(previous, canonical+string(os.PathSeparator)) {
-				return fmt.Errorf("conflicting output paths")
+			// A managed link can replace a parent in the configured path even
+			// when the resolved file lives in a different directory.
+			for _, previous := range paths {
+				if candidate == previous || strings.HasPrefix(candidate, previous+string(os.PathSeparator)) || strings.HasPrefix(previous, candidate+string(os.PathSeparator)) {
+					return fmt.Errorf("conflicting output paths")
+				}
 			}
 		}
-		paths = append(paths, canonical)
+		paths = append(paths, candidates...)
 		return nil
 	}
 	for i, s := range cfg.Secrets {
@@ -145,18 +151,15 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 		if err := add(path); err != nil {
 			return nil, err
 		}
-		// The legacy writer follows a final symlink. Include its target in the
-		// collision set without changing how legacy secrets are written.
-		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			target, err := filepath.EvalSymlinks(path)
-			if err != nil {
-				return nil, fmt.Errorf("cannot resolve secret destination symlink: %w", err)
-			}
+		target, err := ordinaryDestination(path)
+		if err != nil {
+			return nil, err
+		}
+		if target != path {
+			// Reserve both the configured link and the file it updates.
 			if err := add(target); err != nil {
 				return nil, err
 			}
-		} else if err != nil && !os.IsNotExist(err) {
-			return nil, err
 		}
 		mode, uid, gid, err := metadata(s.Owner, s.Group, s.Mode)
 		if err != nil {
@@ -165,6 +168,17 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 		for _, link := range s.Symlinks {
 			if err := add(link); err != nil {
 				return nil, err
+			}
+			// Managed links are replaced, not followed. Check anything else
+			// occupying the slot before createSymlinks can remove it.
+			info, err := os.Lstat(link)
+			if err != nil && !os.IsNotExist(err) {
+				return nil, err
+			}
+			if err == nil && info.Mode()&os.ModeSymlink == 0 {
+				if err := checkOutputFile(link, info); err != nil {
+					return nil, err
+				}
 			}
 		}
 		result.secrets[i] = preparedOutput{
@@ -178,7 +192,7 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 		if err := add(path); err != nil {
 			return nil, err
 		}
-		if err := rejectSymlink(path); err != nil {
+		if err := checkDestination(path); err != nil {
 			return nil, err
 		}
 		mode, uid, gid, err := metadata(t.Owner, t.Group, t.Mode)
@@ -196,7 +210,31 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 	return result, nil
 }
 
-func rejectSymlink(path string) error {
+// ordinaryDestination follows an existing final symlink, but never creates
+// a missing target. Keep the configured path for service notifications.
+func ordinaryDestination(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return path, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		path, err = filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", fmt.Errorf("cannot resolve secret destination symlink: %w", err)
+		}
+		info, err = os.Lstat(path)
+		if err != nil {
+			return "", err
+		}
+	}
+	return path, checkOutputFile(path, info)
+}
+
+// checkDestination allows a missing file but never follows the final component.
+func checkDestination(path string) error {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -204,17 +242,28 @@ func rejectSymlink(path string) error {
 	if err != nil {
 		return err
 	}
+	return checkOutputFile(path, info)
+}
+
+func checkOutputFile(path string, info os.FileInfo) error {
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("template destination is a symlink")
+		return fmt.Errorf("template destination is a symlink: %q", path)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("template destination is not a regular file")
+		return fmt.Errorf("output destination is not a regular file: %q", path)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("cannot inspect output link count: %q", path)
+	}
+	if stat.Nlink > 1 {
+		return fmt.Errorf("output has multiple hard links: %q; use symlinks instead", path)
 	}
 	return nil
 }
 
 func writeTemplate(t preparedOutput) error {
-	if err := rejectSymlink(t.path); err != nil {
+	if err := checkDestination(t.path); err != nil {
 		return err
 	}
 	info, err := os.Lstat(t.path)
@@ -274,7 +323,7 @@ func writeTemplate(t preparedOutput) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := rejectSymlink(t.path); err != nil {
+	if err := checkDestination(t.path); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), t.path)

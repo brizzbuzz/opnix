@@ -158,10 +158,14 @@ Each secret in the `secrets` attribute set supports these options:
 - **Description**: Custom absolute path for the secret file. If null, uses `outputDir + secret name`
 - **Example**: `"/etc/ssl/certs/app.pem"`
 
+**Destination checks:** OpNix checks the entire configuration before retrieving secrets or writing files. Parent directories may be symlinks. A field or binary file may point through a final symlink to an existing regular file; OpNix updates the target and leaves the link in place. A rendered template cannot use a final symlink. Dangling links, nonregular destinations (including directories, FIFOs and sockets), and conflicting outputs are rejected. Conflicts include aliases of the same target and using one output as a parent directory of another.
+
+**Upgrading:** Existing destinations with more than one hard link are now rejected, even through a symlink. Keep one regular file and migrate the other names to symbolic links before the next run. Otherwise writing in place can change unrelated files, while replacing one name can leave other names stale. See [sharing a secret across paths](examples/README.md#sharing-a-secret-across-paths).
+
 #### `symlinks`
 - **Type**: `listOf str`
 - **Default**: `[]`
-- **Description**: List of additional symlink paths that should point to this secret
+- **Description**: List of additional symlink paths that should point to this secret. OpNix replaces entries at these paths rather than following them. Reserve these paths for OpNix: an existing regular file can be replaced. Hard-linked files, directories and special files are rejected.
 - **Example**: `["/etc/ssl/certs/legacy.pem" "/opt/service/ssl/cert.pem"]`
 
 #### `variables`
