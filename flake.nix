@@ -20,19 +20,10 @@
         config.allowUnfree = true;
       };
 
-      src = import ./nix/source.nix {inherit pkgs;};
-      vendorHash = "sha256-H1v3SmLSrKgIUJInloLrFKTECddhZtBomFyIb8aqFzk=";
-
-      buildOpnix = pkgs.buildGoModule {
-        pname = "opnix";
-        version = "0.12.0";
-        inherit src;
-        inherit vendorHash;
-        subPackages = ["cmd/opnix"];
-      };
+      buildOpnix = import ./nix/package.nix {inherit pkgs;};
 
       checks =
-        import ./nix/checks.nix {inherit pkgs nixpkgs system src vendorHash;}
+        import ./nix/checks.nix {inherit pkgs nixpkgs system buildOpnix;}
         // {
           build = buildOpnix;
         };
