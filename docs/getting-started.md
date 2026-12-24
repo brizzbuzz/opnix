@@ -271,7 +271,7 @@ that has already been deleted. See
 
 ### Home Manager
 
-- Works on **any platform** (Linux, macOS, etc.)
+- Supports Linux (x86-64 and ARM64) and Apple silicon macOS.
 - Relative secret paths resolve under the home directory; absolute paths are also supported
 - Runs during Home Manager activation
 - Can access system tokens or use separate token files
