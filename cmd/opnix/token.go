@@ -1,36 +1,40 @@
-// cmd/opnix/token.go
 package main
 
 import (
 	"bufio"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-const tokenFileMode = 0600
-
 type tokenCommand struct {
-	fs     *flag.FlagSet
-	path   string
-	action string
+	fs    *flag.FlagSet
+	path  string
+	input io.Reader
 }
 
 func newTokenCommand() *tokenCommand {
 	tc := &tokenCommand{
-		fs: flag.NewFlagSet("token", flag.ExitOnError),
+		fs:    flag.NewFlagSet("token", flag.ExitOnError),
+		input: os.Stdin,
 	}
 
-	tc.fs.StringVar(&tc.path, "path", defaultTokenPath, "Path to store the token file")
+	tc.fs.Func("path", "Token file (default "+defaultTokenPath+")", func(path string) error {
+		if tc.path != "" {
+			return fmt.Errorf("specify -path only once")
+		}
+		if strings.TrimSpace(path) == "" {
+			return fmt.Errorf("token path cannot be empty")
+		}
+		tc.path = path
+		return nil
+	})
 
 	tc.fs.Usage = func() {
-		fmt.Fprintf(tc.fs.Output(), "Usage: opnix token <command> [options]\n\n")
-		fmt.Fprintf(tc.fs.Output(), "Manage 1Password service account token\n\n")
-		fmt.Fprintf(tc.fs.Output(), "Commands:\n")
-		fmt.Fprintf(tc.fs.Output(), "  set     Set the service account token\n\n")
-		fmt.Fprintf(tc.fs.Output(), "Options:\n")
+		fmt.Fprintf(tc.fs.Output(), "Usage: opnix token set [-path FILE] or opnix token [-path FILE] set\n")
 		tc.fs.PrintDefaults()
 	}
 
@@ -40,80 +44,73 @@ func newTokenCommand() *tokenCommand {
 func (t *tokenCommand) Name() string { return t.fs.Name() }
 
 func (t *tokenCommand) Init(args []string) error {
+	// The flag package stops at the first positional argument.
+	setFirst := len(args) > 0 && args[0] == "set"
+	if setFirst {
+		args = args[1:]
+	}
 	if err := t.fs.Parse(args); err != nil {
 		return err
 	}
-
-	if t.fs.NArg() < 1 {
+	if !setFirst && t.fs.Arg(0) != "set" {
 		t.fs.Usage()
-		return fmt.Errorf("token subcommand required")
+		return fmt.Errorf("expected token subcommand set")
 	}
-
-	t.action = t.fs.Arg(0)
+	if (setFirst && t.fs.NArg() != 0) || t.fs.NArg() > 1 {
+		return fmt.Errorf("unexpected arguments after token set")
+	}
+	if t.path == "" {
+		t.path = defaultTokenPath
+	}
 	return nil
 }
 
 func (t *tokenCommand) Run() error {
-	switch t.action {
-	case "set":
-		return t.setToken()
-	default:
-		return fmt.Errorf("unknown token action: %s", t.action)
-	}
-}
-
-// checkWritePermissions verifies we can write to the directory
-func (t *tokenCommand) checkWritePermissions() error {
 	dir := filepath.Dir(t.path)
-
-	// Check if directory exists
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		// Try to create the directory
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return fmt.Errorf("cannot create directory %s: %w", dir, err)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("cannot create token directory: %w", err)
+	}
+	if info, err := os.Lstat(t.path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("token destination must be a regular file, not a symlink or special file")
 		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("cannot inspect token destination: %w", err)
 	}
 
-	// Test write permissions by attempting to create a temporary file
-	tmpFile := filepath.Join(dir, ".opnix-write-test")
-	f, err := os.OpenFile(tmpFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	// Stage privately beside the destination so a failed write leaves it intact.
+	f, err := os.CreateTemp(dir, ".opnix-token-*")
 	if err != nil {
-		if os.IsPermission(err) {
-			return fmt.Errorf("insufficient permissions to write to %s. Try running with sudo", dir)
+		return fmt.Errorf("cannot create temporary token file: %w", err)
+	}
+	installed := false
+	defer func() {
+		if !installed {
+			_ = f.Close()
+			_ = os.Remove(f.Name())
 		}
-		return fmt.Errorf("cannot write to directory %s: %w", dir, err)
-	}
-	_ = f.Close()
-	_ = os.Remove(tmpFile)
+	}()
 
-	return nil
-}
-
-func (t *tokenCommand) setToken() error {
-	// Check permissions before prompting for input
-	if err := t.checkWritePermissions(); err != nil {
-		return err
-	}
-
-	fmt.Fprintf(os.Stderr, "Please paste your 1Password service account token (press Enter when done):\n")
-
-	reader := bufio.NewReader(os.Stdin)
-	token, err := reader.ReadString('\n')
+	fmt.Fprintf(t.fs.Output(), "Please paste your 1Password service account token (press Enter when done):\n")
+	token, err := bufio.NewReader(t.input).ReadString('\n')
 	if err != nil {
 		return fmt.Errorf("error reading input: %w", err)
 	}
-
-	// Trim whitespace and newlines
-	tokenStr := strings.TrimSpace(token)
-	if tokenStr == "" {
+	token = strings.TrimSpace(token)
+	if token == "" {
 		return fmt.Errorf("token cannot be empty")
 	}
 
-	// Write token to file with secure permissions
-	if err := os.WriteFile(t.path, []byte(tokenStr), tokenFileMode); err != nil {
+	if _, err := f.WriteString(token); err != nil {
 		return fmt.Errorf("failed to write token file: %w", err)
 	}
-
-	fmt.Fprintf(os.Stderr, "Token successfully stored at %s\n", t.path)
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("failed to close token file: %w", err)
+	}
+	if err := os.Rename(f.Name(), t.path); err != nil {
+		return fmt.Errorf("failed to install token file: %w", err)
+	}
+	installed = true
+	fmt.Fprintf(t.fs.Output(), "Token successfully stored at %s\n", t.path)
 	return nil
 }

@@ -111,9 +111,8 @@ opnix env -config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/A
 ## Recommended Token Setup
 
 ```bash
-mkdir -p ~/.config/opnix
-opnix token -path ~/.config/opnix/token set
-chmod 600 ~/.config/opnix/token
+# Run as your own user. Both flag orders are supported.
+opnix token set -path ~/.config/opnix/token
 export OPNIX_ENV_TOKEN_FILE=$HOME/.config/opnix/token
 # Add the export to your shell profile or .envrc for convenience
 ```
