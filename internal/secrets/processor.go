@@ -165,32 +165,10 @@ func (p *Processor) publish(prepared *preparedOutputs) (*ProcessResult, error) {
 }
 
 func writeSecret(output preparedOutput) error {
-	parentDir := filepath.Dir(output.path)
-	if err := os.MkdirAll(parentDir, 0755); err != nil {
-		return errors.FileOperationError(
-			fmt.Sprintf("Creating parent directory for %s", output.name),
-			parentDir, "Failed to create parent directory", err,
-		)
-	}
-	if err := os.WriteFile(output.path, output.content, output.mode); err != nil {
+	if err := replaceOutput(output); err != nil {
 		return errors.FileOperationError(
 			fmt.Sprintf("Writing secret file for %s", output.name),
 			output.path, "Failed to write secret to file", err,
-		)
-	}
-	if output.uid != -1 || output.gid != -1 {
-		if err := os.Chown(output.path, output.uid, output.gid); err != nil {
-			return errors.FileOperationError(
-				fmt.Sprintf("Setting ownership for %s", output.name),
-				output.path, "Failed to change ownership", err,
-			)
-		}
-	}
-	// WriteFile preserves permissions for existing files.
-	if err := os.Chmod(output.path, output.mode); err != nil {
-		return errors.FileOperationError(
-			fmt.Sprintf("Setting permissions for %s", output.name),
-			output.path, fmt.Sprintf("Failed to change permissions to %04o", output.mode), err,
 		)
 	}
 	return createSymlinks(output.path, output.symlinks, output.name)

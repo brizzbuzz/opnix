@@ -20,7 +20,8 @@ type preparedOutputs struct {
 
 type preparedOutput struct {
 	name     string
-	path     string
+	path     string // Configured path for results and managed symlinks.
+	target   string // Resolved ordinary destination for publication.
 	symlinks []string
 	services interface{}
 	content  []byte
@@ -151,7 +152,7 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 		if err := add(path); err != nil {
 			return nil, err
 		}
-		target, err := ordinaryDestination(path)
+		target, existing, err := ordinaryDestination(path)
 		if err != nil {
 			return nil, err
 		}
@@ -165,6 +166,16 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 		if err != nil {
 			return nil, err
 		}
+		// In-place writes retained any unspecified owner/group. Preserve
+		// those IDs on the replacement inode, including through symlinks.
+		if existing != nil {
+			if uid == -1 {
+				uid = int(existing.Uid)
+			}
+			if gid == -1 {
+				gid = int(existing.Gid)
+			}
+		}
 		for _, link := range s.Symlinks {
 			if err := add(link); err != nil {
 				return nil, err
@@ -176,14 +187,14 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 				return nil, err
 			}
 			if err == nil && info.Mode()&os.ModeSymlink == 0 {
-				if err := checkOutputFile(link, info); err != nil {
+				if _, err := checkOutputFile(link, info); err != nil {
 					return nil, err
 				}
 			}
 		}
 		result.secrets[i] = preparedOutput{
 			name: fmt.Sprintf("secret[%d]:%s", i, s.Path),
-			path: path, mode: mode, uid: uid, gid: gid,
+			path: path, target: target, mode: mode, uid: uid, gid: gid,
 			symlinks: slices.Clone(s.Symlinks),
 		}
 	}
@@ -212,25 +223,26 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 
 // ordinaryDestination follows an existing final symlink, but never creates
 // a missing target. Keep the configured path for service notifications.
-func ordinaryDestination(path string) (string, error) {
+func ordinaryDestination(path string) (string, *syscall.Stat_t, error) {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
-		return path, nil
+		return path, nil, nil
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		path, err = filepath.EvalSymlinks(path)
 		if err != nil {
-			return "", fmt.Errorf("cannot resolve secret destination symlink: %w", err)
+			return "", nil, fmt.Errorf("cannot resolve secret destination symlink: %w", err)
 		}
 		info, err = os.Lstat(path)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
-	return path, checkOutputFile(path, info)
+	stat, err := checkOutputFile(path, info)
+	return path, stat, err
 }
 
 // checkDestination allows a missing file but never follows the final component.
@@ -242,24 +254,25 @@ func checkDestination(path string) error {
 	if err != nil {
 		return err
 	}
-	return checkOutputFile(path, info)
+	_, err = checkOutputFile(path, info)
+	return err
 }
 
-func checkOutputFile(path string, info os.FileInfo) error {
+func checkOutputFile(path string, info os.FileInfo) (*syscall.Stat_t, error) {
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("template destination is a symlink: %q", path)
+		return nil, fmt.Errorf("output destination is a symlink: %q", path)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("output destination is not a regular file: %q", path)
+		return nil, fmt.Errorf("output destination is not a regular file: %q", path)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("cannot inspect output link count: %q", path)
+		return nil, fmt.Errorf("cannot inspect output link count: %q", path)
 	}
 	if stat.Nlink > 1 {
-		return fmt.Errorf("output has multiple hard links: %q; use symlinks instead", path)
+		return nil, fmt.Errorf("output has multiple hard links: %q; use symlinks instead", path)
 	}
-	return nil
+	return stat, nil
 }
 
 func writeTemplate(t preparedOutput) error {
@@ -298,33 +311,5 @@ func writeTemplate(t preparedOutput) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(t.path), 0755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(t.path), ".opnix-template-*")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-	}()
-	if _, err := f.Write(t.content); err != nil {
-		return err
-	}
-	if t.uid != -1 || t.gid != -1 {
-		if err := f.Chown(t.uid, t.gid); err != nil {
-			return err
-		}
-	}
-	if err := f.Chmod(t.mode); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := checkDestination(t.path); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), t.path)
+	return replaceOutput(t)
 }
