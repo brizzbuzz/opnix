@@ -470,26 +470,20 @@ func (m *Manager) processServiceActions(actions []ServiceAction) error {
 
 // executeServiceAction executes a single service action with retry logic
 func (m *Manager) executeServiceAction(action ServiceAction) error {
-	var cmd string
 	var args []string
 
 	if action.Start {
-		cmd = m.systemctl
 		args = []string{"--no-block", "start", action.Name}
 		fmt.Printf("INFO: Starting service %s\n", action.Name)
 	} else if action.Signal != "" {
-		// Send custom signal
-		cmd = "kill"
-		args = []string{"-" + action.Signal, fmt.Sprintf("$(systemctl show -p MainPID --value %s)", action.Name)}
+		args = []string{"kill", "--kill-whom=main", "--signal=" + action.Signal, "--", action.Name}
 		fmt.Printf("INFO: Sending %s signal to service %s\n", action.Signal, action.Name)
 	} else if action.Restart {
 		// Restart service
-		cmd = m.systemctl
 		args = []string{"--no-block", "try-restart", action.Name}
 		fmt.Printf("INFO: Restarting service %s\n", action.Name)
 	} else {
 		// Reload service
-		cmd = m.systemctl
 		args = []string{"--no-block", "reload", action.Name}
 		fmt.Printf("INFO: Reloading service %s\n", action.Name)
 	}
@@ -504,11 +498,11 @@ func (m *Manager) executeServiceAction(action ServiceAction) error {
 		}
 
 		if m.dryRun {
-			fmt.Printf("DRY-RUN: Would execute: %s %s\n", cmd, strings.Join(args, " "))
+			fmt.Printf("DRY-RUN: Would execute: %s %s\n", m.systemctl, strings.Join(args, " "))
 			return nil
 		}
 
-		execCmd := exec.Command(cmd, args...)
+		execCmd := exec.Command(m.systemctl, args...)
 		output, err := execCmd.CombinedOutput()
 		if err != nil {
 			lastErr = fmt.Errorf("command failed: %v, output: %s", err, string(output))

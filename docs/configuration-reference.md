@@ -237,7 +237,7 @@ When using advanced service configuration (NixOS only), each service supports:
 #### `signal`
 - **Type**: `nullOr str`
 - **Default**: `null`
-- **Description**: Custom signal to send instead of restart (e.g., SIGHUP for reload)
+- **Description**: Send a signal to the service’s main process instead of restarting or reloading the unit. Use `SIGHUP` only if the service handles it as a reload request.
 - **Example**: `"SIGHUP"`
 
 #### `after`

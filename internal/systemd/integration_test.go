@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/brizzbuzz/opnix/internal/config"
@@ -712,6 +714,45 @@ func TestProcessSecretChangesSkipsHealthyServicesWhenUnchanged(t *testing.T) {
 	}
 }
 
+func TestSignalServiceAction(t *testing.T) {
+	for _, tc := range []struct {
+		name, signal, failure string
+		attempts              int
+		wantErr               bool
+	}{
+		{"success", "SIGHUP", "", 1, false},
+		{"invalid signal", "NOT A SIGNAL", "", 1, true},
+		{"failed dispatch", "SIGHUP", "always", 1, true},
+		{"retry", "SIGHUP", "once", 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			log := filepath.Join(dir, "args")
+			t.Setenv("PATH", dir) // Never fall back to a host kill or systemctl.
+			t.Setenv("FAKE_SYSTEMCTL_LOG", log)
+			t.Setenv("FAKE_FAILURE", tc.failure)
+			cfg := mockSystemdIntegration()
+			cfg.ErrorHandling.MaxRetries = tc.attempts
+			m := &Manager{config: cfg, systemctl: writeFakeSystemctl(t, dir)}
+			action := ServiceAction{Name: "app.service", Signal: tc.signal, Restart: true}
+			synctest.Test(t, func(t *testing.T) {
+				if err := m.executeServiceAction(action); (err != nil) != tc.wantErr {
+					t.Errorf("dispatch error = %v, want error = %t", err, tc.wantErr)
+				}
+			})
+			got, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := "kill\n--kill-whom=main\n--signal=" + tc.signal + "\n--\napp.service\n"
+			want := strings.Repeat(argv, tc.attempts)
+			if string(got) != want {
+				t.Errorf("argv = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func writeFakeSystemctl(t *testing.T, tempDir string) string {
 	t.Helper()
 
@@ -720,6 +761,14 @@ func writeFakeSystemctl(t *testing.T, tempDir string) string {
 set -eu
 
 case "$1" in
+  kill)
+    failure=$FAKE_FAILURE
+    if [ "$failure" = once ] && [ -s "$FAKE_SYSTEMCTL_LOG" ]; then
+      failure=""
+    fi
+    printf '%s\n' "$@" >> "$FAKE_SYSTEMCTL_LOG"
+    [ "$3" = "--signal=SIGHUP" ] && [ -z "$failure" ] || exit 1
+    ;;
   show)
     cat "$FAKE_SYSTEMCTL_DIR/$2.status"
     ;;
