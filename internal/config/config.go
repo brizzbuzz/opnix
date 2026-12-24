@@ -209,6 +209,9 @@ func LoadMultiple(paths []string) (*Config, error) {
 // Validate checks for duplicate secret paths across all configs
 // Deprecated: Use validation.Validator.ValidateConfigStruct() for comprehensive validation
 func (c *Config) Validate() error {
+	if c.SystemdIntegration.ErrorHandling.MaxRetries < 0 {
+		return fmt.Errorf("systemdIntegration.errorHandling.maxRetries must be non-negative")
+	}
 	validator := validation.NewValidator()
 	if err := validator.ValidateConfigStruct(c.convertToValidationSecrets()); err != nil {
 		return err

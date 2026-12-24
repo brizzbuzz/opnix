@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +40,20 @@ func TestLoad(t *testing.T) {
 
 	if cfg.Secrets[0].Path != "test/secret" {
 		t.Errorf("Expected path test/secret, got %s", cfg.Secrets[0].Path)
+	}
+}
+
+func TestLoadRejectsNegativeServiceRetries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	data := `{
+		"secrets": [{"path":"secret","reference":"op://Example/Service/password"}],
+		"systemdIntegration": {"enable":true,"errorHandling":{"maxRetries":-1}}
+	}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "maxRetries") {
+		t.Fatalf("expected maxRetries validation error, got %v", err)
 	}
 }
 

@@ -368,9 +368,9 @@ retrieval.
 - **Description**: Continue processing other secrets if one fails
 
 ##### `errorHandling.maxRetries`
-- **Type**: `int`
-- **Default**: `3`
-- **Description**: Maximum number of retry attempts for failed operations
+- **Type**: Non-negative integer
+- **Default**: `3` in NixOS; one attempt when omitted from standalone JSON
+- **Description**: Limits attempts per systemd action, not 1Password requests. Positive values include the initial attempt: `3` allows up to two retries. Both `0` and `1` mean one attempt with no retries. Zero no longer skips dispatch.
 
 ## Home Manager Configuration
 
