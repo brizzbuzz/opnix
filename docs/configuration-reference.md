@@ -164,7 +164,7 @@ Each secret in the `secrets` attribute set supports these options:
 
 For new or changed content, OpNix writes to a private temporary file in the target directory, applies ownership and mode, closes it, then renames it into place. Readers that already have the old file open keep reading that version. Reopen the path to see the replacement. For ordinary outputs, omitted owner or group settings retain the corresponding IDs of an existing file.
 
-The process needs permission to create and rename files in the target directory, not just write access to the old file. Use trusted directories. A failed write, metadata change on the staged file, close or rename leaves that destination intact. This guarantee is per file: earlier replacements are not rolled back if another output or managed symlink fails, and OpNix does not guarantee durability after a crash.
+The process needs permission to create and rename files in the target directory, not just write access to the old file. Use trusted directories. A failed write, metadata change on the staged file, close or rename leaves that destination intact. This guarantee is per file: earlier replacements are not rolled back if another output or managed symlink fails, and OpNix does not guarantee durability after a crash. See [what remains after a failed refresh](#what-remains-after-a-failed-refresh).
 
 **Upgrading:** Existing destinations with more than one hard link are now rejected, even through a symlink. Keep one regular file and migrate the other names to symbolic links before the next run. Otherwise writing in place can change unrelated files, while replacing one name can leave other names stale. See [sharing a secret across paths](examples/README.md#sharing-a-secret-across-paths).
 
@@ -719,6 +719,22 @@ services.onepassword-secrets = {
   ];
 };
 ```
+
+### What remains after a failed refresh
+
+A file on disk may contain an older value. Neither its presence nor its modification time proves that the last refresh succeeded: OpNix also leaves the modification time alone when a successful refresh finds identical content.
+
+| When a refresh stops | What to expect on disk |
+| --- | --- |
+| Validation, retrieval or template rendering fails | OpNix has not started writing this configuration. Existing outputs remain as they were. Missing outputs stay absent, including on first use. |
+| A later file replacement fails | Earlier files may already contain new values. The failed replacement leaves the prior file intact or the path absent. Outputs not yet attempted retain their previous state. There is no batch rollback. |
+| A managed symlink fails | The file it should point to may already be current even if the link is missing or incorrect. |
+
+These guarantees apply to one configuration per invocation. When a module processes multiple configuration files separately, a failure in one does not undo earlier invocations.
+
+**Recovery:** Fix the underlying error and retry the full configuration. Confirm the refresh succeeded and check each required path and its permissions before reloading consumers that need a consistent set. Do not print secret contents while troubleshooting.
+
+**Retiring a path:** Removing or renaming a declaration does not delete its old file or managed links, even after a successful retry. Once no consumer or rollback generation needs them, remove obsolete copies and links explicitly. Revoke or rotate the underlying credential separately if access must end.
 
 ### Change Detection and Rollback Limits
 

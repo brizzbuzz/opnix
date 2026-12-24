@@ -557,10 +557,10 @@ the corresponding secret values. If a field was later renamed or deleted in
 4. Keep the restored field until the affected generation is no longer retained
    as a rollback target.
 
-OpNix resolves every configured reference before updating secret files. A
-missing-reference failure therefore preserves the existing materialized files,
-but services should not be restarted until the intended generation's references
-resolve successfully.
+A missing reference stops this configuration before publication. Existing files
+may be stale and missing files stay absent. Wait for a successful refresh before
+restarting dependent services. For filesystem errors and retired paths, see
+[what remains after a failed refresh](./configuration-reference.md#what-remains-after-a-failed-refresh).
 
 See [Secret Reference Migrations and Rollback Safety](./migration-guide.md#secret-reference-migrations-and-rollback-safety)
 for the preventive deployment procedure.
