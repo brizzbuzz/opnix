@@ -258,7 +258,7 @@ in {
                 hashFile = lib.mkOption {
                   type = lib.types.str;
                   default = "/var/lib/opnix/secret-hashes.json";
-                  description = "File to store secret content hashes for change detection";
+                  description = "Private change-detection state file. Use a trusted directory writable by OpNix.";
                 };
               };
             };
@@ -487,14 +487,6 @@ in {
         # Ensure output directory exists with correct permissions
         mkdir -p ${cfg.outputDir}
         chmod 751 ${cfg.outputDir}
-
-        # Create systemd integration directories if needed
-        ${lib.optionalString cfg.systemdIntegration.enable (
-          lib.optionalString cfg.systemdIntegration.changeDetection.enable ''
-            mkdir -p $(dirname ${cfg.systemdIntegration.changeDetection.hashFile})
-            chmod 755 $(dirname ${cfg.systemdIntegration.changeDetection.hashFile})
-          ''
-        )}
 
         # Set up token file with correct group permissions if it exists
         if [ -f ${cfg.tokenFile} ]; then

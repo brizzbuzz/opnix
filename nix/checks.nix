@@ -262,6 +262,8 @@ in {
     assert defaultPollingConfig.services.onepassword-secrets.templatePaths.appConfig == "/var/lib/opnix/secrets/app.conf";
     assert builtins.elem "opnix-secrets.service" defaultPollingConfig.systemd.services.example.after;
     assert builtins.elem "opnix-secrets.service" defaultPollingConfig.systemd.services.example.wants;
+    # The CLI owns state creation; the wrapper must not chmod the configured parent.
+    assert !(nixpkgs.lib.hasInfix defaultPollingConfig.services.onepassword-secrets.systemdIntegration.changeDetection.hashFile defaultPollingConfig.systemd.services.opnix-secrets.script);
     assert !(defaultPollingConfig.systemd.services ? opnix-secrets-poll);
     assert !(defaultPollingConfig.systemd.timers ? opnix-secrets-poll);
     assert defaultPollingConfig.services.onepassword-secrets.secrets.testSecret.kind == "field";

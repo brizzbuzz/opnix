@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/brizzbuzz/opnix/internal/config"
@@ -102,77 +103,110 @@ func NewManager(cfg config.SystemdIntegration) (*Manager, error) {
 	}, nil
 }
 
-// NewHashStore creates or loads a hash store from disk
+// NewHashStore loads existing change state. Only an absent file starts empty.
 func NewHashStore(filePath string) (*HashStore, error) {
-	store := &HashStore{
-		Hashes:   make(map[string]SecretHash),
-		filePath: filePath,
+	if err := os.MkdirAll(filepath.Dir(filePath), 0700); err != nil {
+		return nil, errors.FileOperationError("Creating hash store directory", filepath.Dir(filePath),
+			"Failed to create directory for hash store", err)
 	}
-
-	// Create parent directory if it doesn't exist
-	if err := os.MkdirAll(filepath.Dir(filePath), 0755); err != nil {
-		return nil, errors.FileOperationError(
-			"Creating hash store directory",
-			filepath.Dir(filePath),
-			"Failed to create directory for hash store",
-			err,
-		)
+	store := &HashStore{filePath: filePath}
+	info, err := os.Lstat(filePath)
+	if os.IsNotExist(err) {
+		store.Hashes = make(map[string]SecretHash)
+		return store, nil
 	}
-
-	// Load existing hashes if file exists
-	if _, err := os.Stat(filePath); err == nil {
-		if err := store.load(); err != nil {
-			return nil, err
+	if err != nil {
+		return nil, errors.FileOperationError("Loading hash store", filePath, "Cannot inspect change state", err)
+	}
+	// Preserve existing symlinks by loading and replacing their actual target.
+	// A dangling link is not a missing store.
+	if info.Mode()&os.ModeSymlink != 0 {
+		store.filePath, err = filepath.EvalSymlinks(filePath)
+		if err != nil {
+			return nil, errors.FileOperationError("Loading hash store", filePath, "Cannot resolve change state link", err)
+		}
+		info, err = os.Lstat(store.filePath)
+		if err != nil {
+			return nil, errors.FileOperationError("Loading hash store", filePath, "Cannot inspect change state target", err)
 		}
 	}
-
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || !ok || stat.Nlink != 1 {
+		return nil, errors.ConfigError("Loading hash store", "Change state must be a regular file with a single hard link", nil)
+	}
+	if err := store.load(info); err != nil {
+		return nil, err
+	}
 	return store, nil
 }
 
-// load reads the hash store from disk
-func (hs *HashStore) load() error {
-	data, err := os.ReadFile(hs.filePath)
+func (hs *HashStore) load(info os.FileInfo) error {
+	f, err := os.Open(hs.filePath)
 	if err != nil {
-		return errors.FileOperationError(
-			"Loading hash store",
-			hs.filePath,
-			"Failed to read hash store file",
-			err,
-		)
+		return errors.FileOperationError("Loading hash store", hs.filePath, "Cannot open change state", err)
 	}
-
-	if err := json.Unmarshal(data, hs); err != nil {
-		return errors.ConfigError(
-			"Parsing hash store",
-			"Invalid JSON format in hash store file",
-			err,
-		)
+	defer func() { _ = f.Close() }()
+	current, err := f.Stat()
+	if err != nil || !os.SameFile(info, current) {
+		return errors.FileOperationError("Loading hash store", hs.filePath, "Cannot verify change state file", err)
 	}
-
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return errors.FileOperationError("Loading hash store", hs.filePath, "Cannot read change state", err)
+	}
+	// Decoder errors (notably timestamps) may quote sensitive input.
+	invalid := errors.ConfigError("Loading hash store",
+		"Invalid change state; restore a trusted backup or move the file aside before retrying", nil)
+	var state HashStore
+	if err := json.Unmarshal(data, &state); err != nil || state.Hashes == nil {
+		return invalid
+	}
+	for path, entry := range state.Hashes {
+		if path == "" || entry.Path != path || entry.Hash == "" {
+			return invalid
+		}
+	}
+	// Even an unchanged run must secure a readable legacy store.
+	if current.Mode() != 0600 {
+		if err := f.Chmod(0600); err != nil {
+			return errors.FileOperationError("Securing hash store", hs.filePath, "Cannot restrict change state to its owner", err)
+		}
+	}
+	hs.Hashes = state.Hashes
 	return nil
 }
 
-// save writes the hash store to disk
 func (hs *HashStore) save() error {
 	data, err := json.MarshalIndent(hs, "", "  ")
 	if err != nil {
-		return errors.ConfigError(
-			"Serializing hash store",
-			"Failed to marshal hash store data",
-			err,
-		)
+		return errors.ConfigError("Serializing hash store", "Cannot encode change state", nil)
 	}
-
-	if err := os.WriteFile(hs.filePath, data, 0644); err != nil {
-		return errors.FileOperationError(
-			"Saving hash store",
-			hs.filePath,
-			"Failed to write hash store file",
-			err,
-		)
+	if err := replaceState(hs.filePath, data, os.Rename); err != nil {
+		return errors.FileOperationError("Saving hash store", hs.filePath, "Cannot replace change state", err)
 	}
-
 	return nil
+}
+
+// replaceState publishes a complete private file without truncating the prior state.
+func replaceState(path string, data []byte, rename func(string, string) error) (err error) {
+	f, err := os.CreateTemp(filepath.Dir(path), ".opnix-state-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(f.Name())
+		}
+	}()
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return rename(f.Name(), path)
 }
 
 // calculateHash calculates SHA-256 hash of a file's content

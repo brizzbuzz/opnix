@@ -302,6 +302,15 @@ ERROR: Certificate file not found: /var/lib/opnix/secrets/ssl/cert.pem
    # Should include opnix-secrets.service
    ```
 
+### Issue: Invalid Change State
+
+If OpNix reports `Invalid change state`, it could not load the configured `systemdIntegration.changeDetection.hashFile`. Invalid JSON, a missing or null `hashes` map, and incomplete entries are not treated as empty history. Secret files may already have been published before this error; check consumers separately.
+
+1. Pause scheduled refreshes and confirm the configured location (default `/var/lib/opnix/secret-hashes.json`). Keep the file private: it contains paths and digests. Do not paste its contents into logs or tickets.
+2. Check ownership and permissions. The service needs a readable state file and permission to create and rename files in its directory. For a symlink, check the target. Fix access errors rather than resetting history.
+3. For corrupt state, keep a protected copy and restore a trusted, current backup with mode `0600`. If no reliable backup exists, move the corrupt file aside so the configured path is absent, not an empty file or a dangling link. **A fresh history treats all tracked outputs as changed** and can trigger service actions.
+4. Retry the refresh, verify the affected services have loaded the intended values, then resume scheduling.
+
 ### Issue: Services Don't Restart on Secret Changes
 
 **Symptoms:**
@@ -850,12 +859,12 @@ OpNix takes a long time to retrieve secrets during system activation.
    sudo chmod -R 640 /var/lib/opnix/secrets/
    ```
 
-3. **Force secret retrieval:**
+3. **Retry secret retrieval:**
    ```bash
-   # Remove hash file to force refresh
-   sudo rm -f /var/lib/opnix/secret-hashes
    sudo systemctl restart opnix-secrets.service
    ```
+
+   Retrieval does not require deleting change state. If the state file is corrupt, follow [the recovery procedure](#issue-invalid-change-state).
 
 ### Emergency: Token Compromised
 

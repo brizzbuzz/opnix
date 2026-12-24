@@ -339,7 +339,9 @@ services.onepassword-secrets.systemdIntegration = {
 ##### `changeDetection.hashFile`
 - **Type**: `str`
 - **Default**: `"/var/lib/opnix/secret-hashes.json"`
-- **Description**: File to store secret content hashes for change detection
+- **Description**: Private JSON state containing output paths, content digests and modification times. Do not share it in logs or issue reports.
+- **Permissions**: OpNix tightens valid legacy files to `0600` when loaded, even if nothing changed. It stages replacements in the same directory and renames them into place. Use a trusted directory writable by the service. OpNix creates missing state directories with mode `0700` and does not change existing directories for this setting.
+- **Compatibility**: Existing symlinks must resolve to a regular file with one hard link. A missing file starts a new change history. Invalid state stops change detection rather than silently resetting it. See [recovering change state](./troubleshooting.md#issue-invalid-change-state).
 
 #### `polling`
 - **Type**: `pollingOptions`
