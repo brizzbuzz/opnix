@@ -1,0 +1,51 @@
+name: Dependency maintenance
+
+on:
+  schedule:
+    - cron: '17 8 * * 1'
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/dependencies.yml
+      - go.mod
+      - go.sum
+      - flake.lock
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: false
+          set_as_trusted_user: false
+
+      - name: Scan reachable Go vulnerabilities
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          status=0
+          nix shell --inputs-from . nixpkgs#go nixpkgs#govulncheck \
+            -c govulncheck -show verbose ./... || status=$?
+          case "$status" in
+            0) echo "No reachable vulnerabilities reported." ;;
+            3) echo "::error::govulncheck found reachable vulnerabilities. Review the call traces above." ;;
+            *) echo "::error::Scan incomplete (exit $status). Check toolchain, dependency and database access." ;;
+          esac
+          exit "$status"
+
+      - name: Preview flake input changes
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        run: |
+          candidate="$RUNNER_TEMP/flake.lock"
+          nix flake update --output-lock-file "$candidate"
+          diff -u flake.lock "$candidate" || test "$?" -eq 1

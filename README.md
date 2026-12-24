@@ -103,6 +103,7 @@ sudo systemctl restart opnix-secrets.service
 - **[Best Practices](./docs/best-practices.md)** - Security and operational guidance
 - **[Troubleshooting](./docs/troubleshooting.md)** - Common issues and solutions
 - **[Migration Guide](./docs/migration-guide.md)** - Upgrading from V0 to V1
+- **[Dependency Maintenance](./docs/dependency-maintenance.md)** - Review updates and interpret vulnerability scans
 
 ## Platform Support
 
