@@ -64,6 +64,91 @@ func (m *mockClient) ResolveSecrets(references []string) (map[string]string, err
 	return resolved, nil
 }
 
+func TestProcessorPathVariables(t *testing.T) {
+	const ref = "op://Example/Service/field"
+	for _, tc := range []struct {
+		name, path string
+		vars       map[string]string
+		want       string
+	}{
+		{"defaults", "{service}/{key}", nil, "app/password"},
+		{"override and repeat", "{service}/{service}", map[string]string{"service": "web"}, "web/web"},
+		{"nested", "{dir}/{key}", map[string]string{"dir": "{service}/db"}, "app/db/password"},
+		{"unclosed", "{key", nil, ""},
+		{"unmatched", "key}", nil, ""},
+		{"empty variable name", "{}", nil, ""},
+		{"nested duplicate destination", "{key}", map[string]string{"key": "{service}", "service": "first"}, ""},
+		{"at work limit", strings.Repeat("{x}", 256) + "out", map[string]string{"x": ""}, "out"},
+		{"self cycle", "{key}", map[string]string{"key": "{key}"}, ""},
+		{"mutual cycle", "{key}", map[string]string{"key": "{service}", "service": "{key}"}, ""},
+		{"missing", "{key}", map[string]string{"key": "{missing}"}, ""},
+		{"traversal", "{key}", map[string]string{"key": "../outside"}, ""},
+		{"assembled traversal", "{dot}{dot}/outside", map[string]string{"dot": "."}, ""},
+		{"nested unsafe", "{key}", map[string]string{"key": "{service}", "service": "$HOME"}, ""},
+		{"expanded length", "{key}{key}", map[string]string{"key": strings.Repeat("x", 2049)}, ""},
+		{"empty expansion work", strings.Repeat("{x}", 257) + "out", map[string]string{"x": ""}, ""},
+	} {
+		for _, source := range []string{"explicit", "fallback"} {
+			t.Run(tc.name+"/"+source, func(t *testing.T) {
+				cfg := &config.Config{
+					Defaults: map[string]string{"service": "app", "key": "password"},
+					Secrets: []config.Secret{
+						{Reference: ref, Path: "first"},
+						{Reference: ref, Variables: tc.vars},
+					},
+				}
+				if source == "explicit" {
+					cfg.Secrets[1].Path = tc.path
+					cfg.PathTemplate = "{unused}"
+				} else {
+					cfg.PathTemplate = tc.path
+				}
+				invalid := tc.want == ""
+				if err := cfg.Validate(); (err != nil) != invalid {
+					t.Fatalf("unexpected validation result: %v", err)
+				}
+				dir := filepath.Join(t.TempDir(), "outputs")
+				client := &mockClient{secrets: map[string]string{ref: "fixture"}, resolveCalls: map[string]int{}}
+				_, err := NewProcessor(client, dir).Process(cfg)
+				if (err != nil) != invalid {
+					t.Fatalf("unexpected processing result: %v", err)
+				}
+				if invalid {
+					if _, err := os.Stat(dir); !os.IsNotExist(err) || len(client.resolveCalls) != 0 {
+						t.Fatal("invalid path reached retrieval or publication")
+					}
+					return
+				}
+				if data, err := os.ReadFile(filepath.Join(dir, tc.want)); err != nil || string(data) != "fixture" {
+					t.Fatalf("expected output at %q: %v", tc.want, err)
+				}
+			})
+		}
+	}
+}
+
+func TestProcessorPathSettingsArePerRun(t *testing.T) {
+	const ref = "op://Example/Service/field"
+	dir := t.TempDir()
+	client := &mockClient{secrets: map[string]string{ref: "fixture"}}
+	p := NewProcessorWithConfig(client, dir, "{key}", map[string]string{"key": "original"})
+	cfg := &config.Config{Secrets: []config.Secret{{Reference: ref}}}
+	override := *cfg
+	override.PathTemplate = "custom-{key}"
+	override.Defaults = map[string]string{"key": "override"}
+	for i, input := range []struct {
+		cfg  *config.Config
+		want string
+	}{{&override, "custom-override"}, {cfg, "original"}} {
+		if _, err := p.Process(input.cfg); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, input.want)); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+}
+
 func TestProcessorMissingReferencePreservesExistingSecrets(t *testing.T) {
 	const reference = "op://Example/Service/old-field"
 	providerErr := &errors.ProviderResolutionError{Failures: []*errors.ProviderError{{

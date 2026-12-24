@@ -12,6 +12,7 @@ import (
 
 	"github.com/brizzbuzz/opnix/internal/config"
 	"github.com/brizzbuzz/opnix/internal/errors"
+	"github.com/brizzbuzz/opnix/internal/validation"
 )
 
 type SecretClient interface {
@@ -54,17 +55,21 @@ func NewProcessorWithConfig(client SecretClient, outputDir, pathTemplate string,
 	}
 }
 
-func (p *Processor) Process(cfg *config.Config) (*ProcessResult, error) {
+// Process uses a per-run copy so configuration overrides cannot leak into later runs.
+func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("configuration is nil")
 	}
-	// Update processor with config-level settings
-	if cfg.PathTemplate != "" {
-		p.pathTemplate = cfg.PathTemplate
+	// Validate exactly the settings used for preparation and publication.
+	effective := *cfg
+	if effective.PathTemplate == "" {
+		effective.PathTemplate = p.pathTemplate
 	}
-	if len(cfg.Defaults) > 0 {
-		p.defaults = cfg.Defaults
+	if len(effective.Defaults) == 0 {
+		effective.Defaults = p.defaults
 	}
+	cfg = &effective
+	p.pathTemplate, p.defaults = cfg.PathTemplate, cfg.Defaults
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -428,31 +433,11 @@ func (p *Processor) resolveSecretPath(secretPath, secretName string) string {
 
 // resolveSecretPathWithTemplate resolves the final path for a secret with template support
 func (p *Processor) resolveSecretPathWithTemplate(secret config.Secret, secretName string) (string, error) {
-	// If path is explicitly set, use it with variable substitution
-	if secret.Path != "" {
-		resolvedPath, err := p.substituteVariables(secret.Path, secret.Variables, secretName)
-		if err != nil {
-			return "", err
-		}
-		return p.resolveSecretPath(resolvedPath, secretName), nil
-	}
-
-	// If no path template is configured, return error
-	if p.pathTemplate == "" {
-		return "", errors.ConfigError(
-			fmt.Sprintf("Resolving path for %s", secretName),
-			"No path specified and no pathTemplate configured",
-			nil,
-		)
-	}
-
-	// Use template with variable substitution
-	resolvedPath, err := p.substituteVariables(p.pathTemplate, secret.Variables, secretName)
+	path, err := validation.ResolvePath(secret.Path, p.pathTemplate, secret.Variables, p.defaults, secretName)
 	if err != nil {
 		return "", err
 	}
-
-	return p.resolveSecretPath(resolvedPath, secretName), nil
+	return p.resolveSecretPath(path, secretName), nil
 }
 
 // validateSecretPath checks the resolved path without modifying the filesystem.
@@ -528,64 +513,6 @@ func (p *Processor) createSymlinks(targetPath string, symlinks []string, secretN
 				err,
 			)
 		}
-	}
-
-	return nil
-}
-
-// substituteVariables replaces template variables in a path
-func (p *Processor) substituteVariables(template string, variables map[string]string, secretName string) (string, error) {
-	result := template
-
-	// Create combined variable map (secret variables override defaults)
-	allVars := make(map[string]string)
-	for k, v := range p.defaults {
-		allVars[k] = v
-	}
-	for k, v := range variables {
-		allVars[k] = v
-	}
-
-	// Find all template variables {varname}
-	for strings.Contains(result, "{") && strings.Contains(result, "}") {
-		start := strings.Index(result, "{")
-		end := strings.Index(result[start:], "}")
-		if end == -1 {
-			break
-		}
-		end += start
-
-		placeholder := result[start : end+1] // {varname}
-		varName := result[start+1 : end]     // varname
-
-		value, exists := allVars[varName]
-		if !exists {
-			return "", errors.ConfigError(
-				fmt.Sprintf("Processing template variable for %s", secretName),
-				fmt.Sprintf("Template variable '{%s}' not found in variables or defaults", varName),
-				nil,
-			)
-		}
-
-		// Validate variable value doesn't contain dangerous patterns
-		if err := p.validateVariableValue(value, varName, secretName); err != nil {
-			return "", err
-		}
-
-		result = strings.ReplaceAll(result, placeholder, value)
-	}
-
-	return result, nil
-}
-
-// validateVariableValue validates that a template variable value is safe
-func (p *Processor) validateVariableValue(value, varName, secretName string) error {
-	if strings.Contains(value, "..") {
-		return errors.ConfigError(
-			fmt.Sprintf("Validating variable %s for %s", varName, secretName),
-			fmt.Sprintf("Variable value '%s' contains path traversal attempt (..)", value),
-			nil,
-		)
 	}
 
 	return nil
