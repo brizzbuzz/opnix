@@ -4,11 +4,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"syscall"
 
 	"github.com/brizzbuzz/opnix/internal/config"
 	"github.com/brizzbuzz/opnix/internal/errors"
@@ -78,11 +74,6 @@ func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 		return nil, err
 	}
 
-	result := &ProcessResult{
-		SecretPaths:    make(map[string]string),
-		ProcessedCount: 0,
-	}
-
 	fieldReferences, fileReferences := uniqueReferencesByKind(cfg.Secrets)
 	resolvedSecrets := make(map[string]string, len(fieldReferences))
 	if len(fieldReferences) > 0 {
@@ -107,16 +98,19 @@ func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 		}
 	}
 	values := make(map[string]string)
-	for _, secret := range cfg.Secrets {
+	for i, secret := range cfg.Secrets {
 		if secret.Kind == config.SecretKindFile {
-			if _, ok := resolvedFiles[secret.Reference]; !ok {
+			data, ok := resolvedFiles[secret.Reference]
+			if !ok {
 				return nil, fmt.Errorf("missing resolved file source")
 			}
+			prepared.secrets[i].content = data
 		} else {
 			value, ok := resolvedSecrets[secret.Reference]
 			if !ok {
 				return nil, fmt.Errorf("missing resolved field source")
 			}
+			prepared.secrets[i].content = []byte(value)
 			if secret.Name != "" {
 				values[secret.Name] = value
 			}
@@ -127,8 +121,13 @@ func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 		if err != nil {
 			return nil, fmt.Errorf("rendering template %q: %w", template.Name, err)
 		}
-		prepared[i].content = []byte(content)
+		prepared.templates[i].content = []byte(content)
 	}
+	return p.publish(prepared)
+}
+
+func (p *Processor) publish(prepared *preparedOutputs) (*ProcessResult, error) {
+	result := &ProcessResult{SecretPaths: make(map[string]string, len(prepared.secrets))}
 	if err := os.MkdirAll(p.outputDir, 0755); err != nil {
 		return nil, errors.FileOperationError(
 			"Creating output directory",
@@ -138,30 +137,11 @@ func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 		)
 	}
 
-	for i, secret := range cfg.Secrets {
-		secretName := fmt.Sprintf("secret[%d]:%s", i, secret.Path)
-		var value []byte
-		var ok bool
-		if secret.Kind == config.SecretKindFile {
-			value, ok = resolvedFiles[secret.Reference]
-		} else {
-			var fieldValue string
-			fieldValue, ok = resolvedSecrets[secret.Reference]
-			value = []byte(fieldValue)
-		}
-		if !ok {
-			return nil, errors.OnePasswordError(
-				fmt.Sprintf("Resolving secret %s", secretName),
-				fmt.Sprintf("Failed to resolve 1Password reference: %s", secret.Reference),
-				nil,
-			)
-		}
-
-		outputPath, err := p.processSecret(secret, secretName, value)
-		if err != nil {
+	for _, output := range prepared.secrets {
+		if err := writeSecret(output); err != nil {
 			return nil, errors.WrapWithSuggestions(
 				err,
-				fmt.Sprintf("Processing %s", secretName),
+				fmt.Sprintf("Processing %s", output.name),
 				"secret processing",
 				[]string{
 					"Check the secret configuration for errors",
@@ -171,90 +151,49 @@ func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 			)
 		}
 
-		result.SecretPaths[secretName] = outputPath
+		result.SecretPaths[output.name] = output.path
 		result.ProcessedCount++
 	}
-	for i, template := range cfg.Templates {
-		if err := writeTemplate(prepared[i]); err != nil {
-			return nil, fmt.Errorf("writing template %q: %w", template.Name, err)
+	for _, output := range prepared.templates {
+		if err := writeTemplate(output); err != nil {
+			return nil, fmt.Errorf("writing template %q: %w", output.name, err)
 		}
-		result.Templates = append(result.Templates, TemplateResult{Name: template.Name, Path: prepared[i].path, Services: template.Services})
+		result.Templates = append(result.Templates, TemplateResult{Name: output.name, Path: output.path, Services: output.services})
 	}
 
 	return result, nil
 }
 
-func (p *Processor) processSecret(secret config.Secret, secretName string, value []byte) (string, error) {
-	// Determine output path with enhanced path management
-	outputPath, err := p.resolveSecretPathWithTemplate(secret, secretName)
-	if err != nil {
-		return "", err
-	}
-
-	// Validate the resolved path for security
-	if err := p.validateSecretPath(outputPath, secretName); err != nil {
-		return "", err
-	}
-
-	// Create parent directory if needed
-	parentDir := filepath.Dir(outputPath)
+func writeSecret(output preparedOutput) error {
+	parentDir := filepath.Dir(output.path)
 	if err := os.MkdirAll(parentDir, 0755); err != nil {
-		return "", errors.FileOperationError(
-			fmt.Sprintf("Creating parent directory for %s", secretName),
-			parentDir,
-			"Failed to create parent directory",
-			err,
+		return errors.FileOperationError(
+			fmt.Sprintf("Creating parent directory for %s", output.name),
+			parentDir, "Failed to create parent directory", err,
 		)
 	}
-
-	// Parse file permissions
-	mode := secret.Mode
-	if mode == "" {
-		mode = "0600" // Default secure permissions
-	}
-	fileMode, err := strconv.ParseUint(mode, 8, 32)
-	if err != nil {
-		return "", errors.ValidationError(
-			fmt.Sprintf("Parsing file mode for %s", secretName),
-			"mode",
-			mode,
-			"3-4 digit octal number (e.g., 0600, 0644)",
+	if err := os.WriteFile(output.path, output.content, output.mode); err != nil {
+		return errors.FileOperationError(
+			fmt.Sprintf("Writing secret file for %s", output.name),
+			output.path, "Failed to write secret to file", err,
 		)
 	}
-
-	// Write file with specified permissions
-	if err := os.WriteFile(outputPath, value, os.FileMode(fileMode)); err != nil {
-		return "", errors.FileOperationError(
-			fmt.Sprintf("Writing secret file for %s", secretName),
-			outputPath,
-			"Failed to write secret to file",
-			err,
-		)
-	}
-
-	// Set ownership if specified
-	if secret.Owner != "" || secret.Group != "" {
-		if err := p.setOwnership(outputPath, secret.Owner, secret.Group, secretName); err != nil {
-			return "", err
+	if output.uid != -1 || output.gid != -1 {
+		if err := os.Chown(output.path, output.uid, output.gid); err != nil {
+			return errors.FileOperationError(
+				fmt.Sprintf("Setting ownership for %s", output.name),
+				output.path, "Failed to change ownership", err,
+			)
 		}
 	}
-
-	// WriteFile preserves permissions for existing files, so reconcile the declared mode explicitly.
-	if err := os.Chmod(outputPath, os.FileMode(fileMode)); err != nil {
-		return "", errors.FileOperationError(
-			fmt.Sprintf("Setting permissions for %s", secretName),
-			outputPath,
-			fmt.Sprintf("Failed to change permissions to %s", mode),
-			err,
+	// WriteFile preserves permissions for existing files.
+	if err := os.Chmod(output.path, output.mode); err != nil {
+		return errors.FileOperationError(
+			fmt.Sprintf("Setting permissions for %s", output.name),
+			output.path, fmt.Sprintf("Failed to change permissions to %04o", output.mode), err,
 		)
 	}
-
-	// Create symlinks if specified
-	if err := p.createSymlinks(outputPath, secret.Symlinks, secretName); err != nil {
-		return "", err
-	}
-
-	return outputPath, nil
+	return createSymlinks(output.path, output.symlinks, output.name)
 }
 
 func uniqueReferencesByKind(secrets []config.Secret) ([]string, []string) {
@@ -313,113 +252,6 @@ func wrapResolutionError(err error) error {
 	)
 }
 
-// setOwnership sets the file ownership based on owner and group names
-func (p *Processor) setOwnership(path, owner, group, secretName string) error {
-	var uid, gid = -1, -1
-
-	// Resolve owner to UID
-	if owner != "" {
-		if owner == "root" {
-			uid = 0
-		} else {
-			u, err := user.Lookup(owner)
-			if err != nil {
-				// Get available users for suggestions
-				availableUsers := p.getAvailableUsers()
-				return errors.UserGroupError(
-					fmt.Sprintf("Setting ownership for %s", secretName),
-					owner,
-					"user",
-					availableUsers,
-				)
-			}
-			parsedUID, err := strconv.Atoi(u.Uid)
-			if err != nil {
-				return errors.ConfigError(
-					fmt.Sprintf("Parsing UID for user %s", owner),
-					fmt.Sprintf("Invalid UID format: %s", u.Uid),
-					err,
-				)
-			}
-			uid = parsedUID
-		}
-	}
-
-	// Resolve group to GID
-	if group != "" {
-		if group == "root" {
-			gid = 0
-		} else {
-			g, err := user.LookupGroup(group)
-			if err != nil {
-				// Get available groups for suggestions
-				availableGroups := p.getAvailableGroups()
-				return errors.UserGroupError(
-					fmt.Sprintf("Setting ownership for %s", secretName),
-					group,
-					"group",
-					availableGroups,
-				)
-			}
-			parsedGID, err := strconv.Atoi(g.Gid)
-			if err != nil {
-				return errors.ConfigError(
-					fmt.Sprintf("Parsing GID for group %s", group),
-					fmt.Sprintf("Invalid GID format: %s", g.Gid),
-					err,
-				)
-			}
-			gid = parsedGID
-		}
-	}
-
-	// Set ownership
-	if uid != -1 || gid != -1 {
-		if err := syscall.Chown(path, uid, gid); err != nil {
-			return errors.FileOperationError(
-				fmt.Sprintf("Setting ownership for %s", secretName),
-				path,
-				fmt.Sprintf("Failed to change ownership to %s:%s", owner, group),
-				err,
-			)
-		}
-	}
-
-	return nil
-}
-
-// getAvailableUsers returns a list of common system users for error suggestions
-func (p *Processor) getAvailableUsers() []string {
-	users := []string{"root"}
-
-	// Try to get some common service users
-	commonUsers := []string{"nginx", "apache", "www-data", "caddy", "postgres", "mysql", "redis", "docker"}
-
-	for _, username := range commonUsers {
-		if _, err := user.Lookup(username); err == nil {
-			users = append(users, username)
-		}
-	}
-
-	return users
-}
-
-// getAvailableGroups returns a list of common system groups for error suggestions
-func (p *Processor) getAvailableGroups() []string {
-	groups := []string{"root"}
-
-	// Try to get some common service groups
-	commonGroups := []string{"nginx", "apache", "www-data", "caddy", "postgres", "mysql", "redis", "docker", "ssl-cert"}
-
-	for _, groupname := range commonGroups {
-		if _, err := user.LookupGroup(groupname); err == nil {
-			groups = append(groups, groupname)
-		}
-	}
-
-	return groups
-}
-
 // resolveSecretPath resolves the final path for a secret based on custom path logic (legacy)
 func (p *Processor) resolveSecretPath(secretPath, secretName string) string {
 	// If path is absolute, use it directly (custom path management)
@@ -440,48 +272,10 @@ func (p *Processor) resolveSecretPathWithTemplate(secret config.Secret, secretNa
 	return p.resolveSecretPath(path, secretName), nil
 }
 
-// validateSecretPath checks the resolved path without modifying the filesystem.
-func (p *Processor) validateSecretPath(resolvedPath, secretName string) error {
-	// Check for path traversal attempts
-	if strings.Contains(resolvedPath, "..") {
-		return errors.FileOperationError(
-			fmt.Sprintf("Validating path for %s", secretName),
-			resolvedPath,
-			"Path contains path traversal attempt (..)",
-			nil,
-		)
-	}
-
-	// Check for potentially dangerous system locations
-	dangerousPaths := []string{
-		"/bin", "/sbin", "/usr/bin", "/usr/sbin",
-		"/boot", "/dev", "/proc", "/sys",
-		"/etc/passwd", "/etc/shadow", "/etc/group",
-	}
-
-	for _, dangerous := range dangerousPaths {
-		if strings.HasPrefix(resolvedPath, dangerous) {
-			return errors.FileOperationError(
-				fmt.Sprintf("Validating path for %s", secretName),
-				resolvedPath,
-				fmt.Sprintf("Path targets potentially dangerous system location: %s", dangerous),
-				nil,
-			)
-		}
-	}
-
-	return nil
-}
-
 // createSymlinks creates symlinks for a secret file
-func (p *Processor) createSymlinks(targetPath string, symlinks []string, secretName string) error {
+func createSymlinks(targetPath string, symlinks []string, secretName string) error {
 	for i, symlinkPath := range symlinks {
 		symlinkName := fmt.Sprintf("%s.symlinks[%d]", secretName, i)
-
-		// Validate symlink path
-		if err := p.validateSecretPath(symlinkPath, symlinkName); err != nil {
-			return err
-		}
 
 		// Create parent directory for symlink if needed
 		parentDir := filepath.Dir(symlinkPath)

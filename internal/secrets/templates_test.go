@@ -25,8 +25,10 @@ func TestTemplatePreflightRootOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prepared) != 1 || prepared[0].uid != 0 || prepared[0].gid != 0 || prepared[0].mode != 0600 {
-		t.Fatalf("unexpected prepared templates: %#v", prepared)
+	for _, output := range []preparedOutput{prepared.secrets[0], prepared.templates[0]} {
+		if output.uid != 0 || output.gid != 0 || output.mode != 0600 {
+			t.Fatalf("unexpected prepared metadata: %#v", output)
+		}
 	}
 }
 
@@ -51,7 +53,7 @@ func TestWriteTemplateClearsSpecialPermissionBits(t *testing.T) {
 	if before.Mode().Perm() != 0600 {
 		t.Fatalf("unexpected setup mode: %v", before.Mode())
 	}
-	if err := writeTemplate(preparedTemplate{path: path, content: content, mode: 0600, uid: -1, gid: -1}); err != nil {
+	if err := writeTemplate(preparedOutput{path: path, content: content, mode: 0600, uid: -1, gid: -1}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(path)
@@ -132,7 +134,7 @@ func TestTemplatePreflightLeavesOutputsUnchanged(t *testing.T) {
 }
 
 func TestTemplatePreflightLateFailures(t *testing.T) {
-	for _, failure := range []string{"missing provider result", "late owner", "late mode", "special mode", "link collision", "parent alias", "parent child", "secret final symlink", "protected alias", "dangling parent alias"} {
+	for _, failure := range []string{"missing provider result", "late render", "binary owner", "binary collision", "late owner", "late mode", "special mode", "link collision", "parent alias", "parent child", "secret final symlink", "protected alias", "dangling parent alias"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
 			source, dest := filepath.Join(dir, "source"), filepath.Join(dir, "app")
@@ -147,6 +149,17 @@ func TestTemplatePreflightLateFailures(t *testing.T) {
 			switch failure {
 			case "missing provider result":
 				cfg.Secrets = append(cfg.Secrets, config.Secret{Name: "other", Path: filepath.Join(dir, "other"), Reference: "op://Example/Service/other"})
+			case "late render":
+				cfg.Templates[1].Content = config.Placeholder("missing")
+			case "binary owner", "binary collision":
+				file := config.Secret{Kind: config.SecretKindFile, Reference: "op://Example/Service/archive.bin", Path: "archive"}
+				client.files = map[string][]byte{file.Reference: {0, 0xff}}
+				if failure == "binary owner" {
+					file.Owner = "opnix-user-does-not-exist-1438"
+				} else {
+					file.Path = "app" // Conflicts with the absolute template destination.
+				}
+				cfg.Secrets = append(cfg.Secrets, file)
 			case "late owner":
 				cfg.Templates[1].Owner = "opnix-user-does-not-exist-1438"
 			case "late mode":
@@ -186,6 +199,11 @@ func TestTemplatePreflightLateFailures(t *testing.T) {
 			if _, err := NewProcessor(client, dir).Process(cfg); err == nil {
 				t.Fatal("expected failure")
 			}
+			for _, name := range []string{"archive", "later"} {
+				if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+					t.Fatalf("unexpected output %s: %v", name, err)
+				}
+			}
 			for _, path := range []string{source, dest} {
 				data, err := os.ReadFile(path)
 				if err != nil || string(data) != "old" {
@@ -206,7 +224,7 @@ func TestWriteTemplateReplacementAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeTemplate(preparedTemplate{path: path, content: []byte("new"), mode: 0640, uid: -1, gid: -1}); err != nil {
+	if err := writeTemplate(preparedOutput{path: path, content: []byte("new"), mode: 0640, uid: -1, gid: -1}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(path)
@@ -217,7 +235,7 @@ func TestWriteTemplateReplacementAndCleanup(t *testing.T) {
 	if err != nil || string(data) != "new" || os.SameFile(before, after) || after.Mode().Perm() != 0640 {
 		t.Fatalf("replacement: %q %v %v", data, after.Mode(), err)
 	}
-	if err := writeTemplate(preparedTemplate{path: path, content: []byte("new"), mode: 0640, uid: -1, gid: -1}); err != nil {
+	if err := writeTemplate(preparedOutput{path: path, content: []byte("new"), mode: 0640, uid: -1, gid: -1}); err != nil {
 		t.Fatal(err)
 	}
 	unchanged, err := os.Stat(path)
@@ -230,7 +248,7 @@ func TestWriteTemplateReplacementAndCleanup(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("ownership failure requires an unprivileged user")
 	}
-	if err := writeTemplate(preparedTemplate{path: path, content: []byte("replacement"), mode: 0600, uid: 0, gid: -1}); err == nil {
+	if err := writeTemplate(preparedOutput{path: path, content: []byte("replacement"), mode: 0600, uid: 0, gid: -1}); err == nil {
 		t.Fatal("expected chown failure")
 	}
 	data, err = os.ReadFile(path)
@@ -256,7 +274,7 @@ func TestWriteTemplateUnreadableDestination(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "app")
-			initial := preparedTemplate{path: path, content: []byte("old"), mode: tc.initial, uid: -1, gid: -1}
+			initial := preparedOutput{path: path, content: []byte("old"), mode: tc.initial, uid: -1, gid: -1}
 			if err := writeTemplate(initial); err != nil {
 				t.Fatal(err)
 			}
@@ -291,10 +309,10 @@ func TestWriteTemplateUnreadableDestinationReplacementFailure(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app")
-	if err := writeTemplate(preparedTemplate{path: path, content: []byte("old"), mode: 0000, uid: -1, gid: -1}); err != nil {
+	if err := writeTemplate(preparedOutput{path: path, content: []byte("old"), mode: 0000, uid: -1, gid: -1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeTemplate(preparedTemplate{path: path, content: []byte("new"), mode: 0600, uid: 0, gid: -1}); err == nil {
+	if err := writeTemplate(preparedOutput{path: path, content: []byte("new"), mode: 0600, uid: 0, gid: -1}); err == nil {
 		t.Fatal("expected chown failure")
 	}
 	if err := os.Chmod(path, 0600); err != nil {

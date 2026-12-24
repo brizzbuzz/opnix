@@ -14,16 +14,20 @@ import (
 	"github.com/brizzbuzz/opnix/internal/systemd"
 )
 
-type testClient struct{ err, fileErr error }
+type testClient struct {
+	err, fileErr error
+	onResolve    func()
+}
 
 func (c testClient) ResolveSecrets([]string) (map[string]string, error) {
+	if c.onResolve != nil {
+		c.onResolve()
+	}
 	return map[string]string{"op://Example/Service/password": "value"}, c.err
 }
-func (c testClient) ResolveFiles([]string) (map[string][]byte, error) { return nil, c.fileErr }
-
-type testProcessor struct{ result *secrets.ProcessResult }
-
-func (p testProcessor) Process(*config.Config) (*secrets.ProcessResult, error) { return p.result, nil }
+func (c testClient) ResolveFiles([]string) (map[string][]byte, error) {
+	return map[string][]byte{"op://Example/Service/archive.bin": {0, 0xff}}, c.fileErr
+}
 
 type testSystemd struct{ outputs []systemd.Output }
 
@@ -41,18 +45,45 @@ func TestSecretRunPassesProcessedOutputs(t *testing.T) {
 	}
 	s.tokenFile = filepath.Join(dir, "token")
 	services := []interface{}{"service"}
-	cfg := &config.Config{Secrets: []config.Secret{{Path: "relative", Services: services}, {Services: services}}, Templates: []config.Template{{Name: "app"}}, SystemdIntegration: config.SystemdIntegration{Enable: true}}
+	s.outputDir = filepath.Join(dir, "output")
+	cfg := &config.Config{
+		PathTemplate: "{dir}/archive",
+		Defaults:     map[string]string{"dir": "prepared"},
+		Secrets: []config.Secret{
+			{Name: "password", Reference: "op://Example/Service/password", Path: "{dir}/field", Mode: "0640", Services: services},
+			{Kind: config.SecretKindFile, Reference: "op://Example/Service/archive.bin", Services: services},
+		},
+		Templates:          []config.Template{{Name: "app", Path: "app", Content: config.Placeholder("password"), Services: services}},
+		SystemdIntegration: config.SystemdIntegration{Enable: true},
+	}
 	s.loadConfig = func(string) (*config.Config, error) { return cfg, nil }
-	s.newClient = func(string) (secrets.SecretClient, error) { return testClient{}, nil }
-	s.processorFactory = func(secrets.SecretClient, string) secretProcessor {
-		return testProcessor{&secrets.ProcessResult{SecretPaths: map[string]string{"secret[0]:relative": "/actual/secret", "secret[1]:": "/actual/generated"}, ProcessedCount: 2, Templates: []secrets.TemplateResult{{Name: "app", Path: "/actual/template", Services: services}}}}
+	s.newClient = func(string) (secrets.SecretClient, error) {
+		return testClient{onResolve: func() {
+			// Change inputs after preflight to detect a second resolution during publication.
+			cfg.Defaults["dir"] = "changed"
+			cfg.Secrets[0].Mode = "0600"
+			cfg.Secrets[1].Owner = "opnix-missing-owner-1438"
+			cfg.Templates[0].Path = "changed-app"
+		}}, nil
 	}
 	manager := &testSystemd{}
 	s.systemdFactory = func(config.SystemdIntegration) (systemdManager, error) { return manager, nil }
 	if err := s.Run(); err != nil {
 		t.Fatal(err)
 	}
-	want := []systemd.Output{{Name: "secret[0]:relative", Path: "/actual/secret", Services: services}, {Name: "secret[1]:", Path: "/actual/generated", Services: services}, {Name: "template:app", Path: "/actual/template", Services: services}}
+	want := []systemd.Output{
+		{Name: "secret[0]:{dir}/field", Path: filepath.Join(s.outputDir, "prepared/field"), Services: services},
+		{Name: "secret[1]:", Path: filepath.Join(s.outputDir, "prepared/archive"), Services: services},
+		{Name: "template:app", Path: filepath.Join(s.outputDir, "app"), Services: services},
+	}
+	for i, content := range []string{"value", "\x00\xff", "value"} {
+		if got, err := os.ReadFile(want[i].Path); err != nil || string(got) != content {
+			t.Fatalf("incorrect output %d: %v", i, err)
+		}
+	}
+	if info, err := os.Stat(want[0].Path); err != nil || info.Mode().Perm() != 0640 {
+		t.Fatal("field did not retain prepared mode")
+	}
 	if !reflect.DeepEqual(manager.outputs, want) {
 		t.Fatalf("outputs = %#v, want %#v", manager.outputs, want)
 	}

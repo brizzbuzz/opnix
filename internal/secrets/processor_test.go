@@ -287,7 +287,7 @@ func TestProcessorPreservesFilesAtFormerProbePaths(t *testing.T) {
 func TestProcessorReportsWriteFailure(t *testing.T) {
 	// A directory cannot be overwritten as a file, even when running as root.
 	dir := t.TempDir()
-	_, err := NewProcessor(nil, dir).processSecret(config.Secret{Path: dir}, "example", []byte("new"))
+	err := writeSecret(preparedOutput{name: "example", path: dir, content: []byte("new"), mode: 0600, uid: -1, gid: -1})
 	if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "Writing secret file") {
 		t.Fatalf("expected write error identifying the destination, got %v", err)
 	}
