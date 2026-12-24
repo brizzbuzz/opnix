@@ -132,7 +132,7 @@ func TestTemplatePreflightLeavesOutputsUnchanged(t *testing.T) {
 }
 
 func TestTemplatePreflightLateFailures(t *testing.T) {
-	for _, failure := range []string{"missing provider result", "late owner", "late mode", "special mode", "link collision", "parent alias", "parent child", "secret final symlink", "protected alias"} {
+	for _, failure := range []string{"missing provider result", "late owner", "late mode", "special mode", "link collision", "parent alias", "parent child", "secret final symlink", "protected alias", "dangling parent alias"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
 			source, dest := filepath.Join(dir, "source"), filepath.Join(dir, "app")
@@ -170,6 +170,12 @@ func TestTemplatePreflightLateFailures(t *testing.T) {
 				if err := os.Symlink(dest, source); err != nil {
 					t.Fatal(err)
 				}
+			case "dangling parent alias":
+				alias := filepath.Join(dir, "dangling")
+				if err := os.Symlink(filepath.Join(dir, "missing"), alias); err != nil {
+					t.Fatal(err)
+				}
+				cfg.Templates[1].Path = filepath.Join(alias, "nested", "app")
 			case "protected alias":
 				alias := filepath.Join(dir, "protected")
 				if err := os.Symlink("/usr/bin", alias); err != nil {
