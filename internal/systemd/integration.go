@@ -58,6 +58,7 @@ type SecretHash struct {
 	Path         string    `json:"path"`
 	Hash         string    `json:"hash"`
 	LastModified time.Time `json:"lastModified"`
+	Pending      bool      `json:"pending,omitempty"`
 }
 
 // HashStore manages secret content hashes for change detection
@@ -242,7 +243,7 @@ func (hs *HashStore) observe(path string) (SecretHash, bool, error) {
 	if err != nil {
 		return SecretHash{}, false, err
 	}
-	if previous, ok := hs.Hashes[path]; ok && previous.Hash == digest {
+	if previous, ok := hs.Hashes[path]; ok && !previous.Pending && previous.Hash == digest {
 		return previous, false, nil
 	}
 	info, err := os.Stat(path)
