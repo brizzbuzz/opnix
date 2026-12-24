@@ -110,6 +110,10 @@ The CLI JSON schema has a `secrets` array and a separate `templates` array. A na
 
 Markers have the deterministic form `<OPNIX:hex>`, where `hex` is the lowercase SHA-256 digest of the secret name. Names identify secrets, not paths or references. Nix modules invoke `configFiles` separately, so declarative templates require declarative source secrets; they cannot refer to sources in a separate `configFiles` invocation. There is no template-only source mode.
 
+## Resolution failures
+
+When templates are configured, `opnix secret` omits provider details from source resolution errors but keeps the usual exit codes: `65` for missing, invalid or ambiguous references, `75` for rate limiting, and `1` for other resolution failures. This applies to both fields and files.
+
 ## Write behavior
 
 Resolution and rendering are preflighted before output files are changed. If either fails, output files remain unchanged. A later filesystem write failure is not a global transaction: earlier outputs may already have changed. Each template is written through a temporary file and renamed, preserving its old destination if that template's write fails. OpNix rejects a final destination symlink and reconciles mode and ownership even when content is unchanged. It does not guarantee protection against hostile races in parent directories; use trusted output directories.
