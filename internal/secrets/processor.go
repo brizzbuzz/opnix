@@ -191,7 +191,7 @@ func (p *Processor) processSecret(secret config.Secret, secretName string, value
 		return "", err
 	}
 
-	// Create parent directory if needed (validation already ensured it's writable)
+	// Create parent directory if needed
 	parentDir := filepath.Dir(outputPath)
 	if err := os.MkdirAll(parentDir, 0755); err != nil {
 		return "", errors.FileOperationError(
@@ -446,7 +446,7 @@ func (p *Processor) resolveSecretPathWithTemplate(secret config.Secret, secretNa
 	return p.resolveSecretPath(resolvedPath, secretName), nil
 }
 
-// validateSecretPath validates that the resolved path is secure and accessible
+// validateSecretPath checks the resolved path without modifying the filesystem.
 func (p *Processor) validateSecretPath(resolvedPath, secretName string) error {
 	// Check for path traversal attempts
 	if strings.Contains(resolvedPath, "..") {
@@ -476,35 +476,6 @@ func (p *Processor) validateSecretPath(resolvedPath, secretName string) error {
 		}
 	}
 
-	// Check if parent directory is writable (or can be created)
-	parentDir := filepath.Dir(resolvedPath)
-	if err := p.ensureDirectoryWritable(parentDir); err != nil {
-		return errors.FileOperationError(
-			fmt.Sprintf("Validating parent directory for %s", secretName),
-			parentDir,
-			"Parent directory is not writable or cannot be created",
-			err,
-		)
-	}
-
-	return nil
-}
-
-// ensureDirectoryWritable ensures a directory exists and is writable
-func (p *Processor) ensureDirectoryWritable(dir string) error {
-	// Try to create the directory if it doesn't exist
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
-	// Test write permissions by creating a temporary file
-	testFile := filepath.Join(dir, ".opnix-write-test")
-	if err := os.WriteFile(testFile, []byte("test"), 0600); err != nil {
-		return err
-	}
-
-	// Clean up test file
-	_ = os.Remove(testFile) // Ignore error - cleanup is best effort
 	return nil
 }
 

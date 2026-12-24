@@ -161,6 +161,53 @@ func TestProcessor(t *testing.T) {
 	}
 }
 
+func TestProcessorPreservesFilesAtFormerProbePaths(t *testing.T) {
+	outputDir, linkDir := t.TempDir(), t.TempDir()
+	before := make(map[string]os.FileInfo)
+	for _, dir := range []string{outputDir, linkDir} {
+		path := filepath.Join(dir, ".opnix-write-test")
+		if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[path] = info
+	}
+
+	const ref = "op://Example/Service/password"
+	link := filepath.Join(linkDir, "link")
+	client := &mockClient{secrets: map[string]string{ref: "new"}}
+	cfg := &config.Config{Secrets: []config.Secret{{Reference: ref, Path: "secret", Symlinks: []string{link}}}}
+	if _, err := NewProcessor(client, outputDir).Process(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(link); err != nil || target != filepath.Join(outputDir, "secret") {
+		t.Fatalf("unexpected symlink target %q: %v", target, err)
+	}
+	if data, err := os.ReadFile(link); err != nil || string(data) != "new" {
+		t.Fatalf("cannot read new output through symlink: %v", err)
+	}
+	for path, original := range before {
+		info, err := os.Stat(path)
+		if err != nil || !os.SameFile(original, info) {
+			t.Errorf("unrelated file removed or replaced: %s", path)
+		} else if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
+			t.Errorf("unrelated file contents changed: %s", path)
+		}
+	}
+}
+
+func TestProcessorReportsWriteFailure(t *testing.T) {
+	// A directory cannot be overwritten as a file, even when running as root.
+	dir := t.TempDir()
+	_, err := NewProcessor(nil, dir).processSecret(config.Secret{Path: dir}, "example", []byte("new"))
+	if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "Writing secret file") {
+		t.Fatalf("expected write error identifying the destination, got %v", err)
+	}
+}
+
 func TestProcessorWritesBinaryFileExactly(t *testing.T) {
 	const reference = "op://vault/document/private-key"
 	want := []byte{0x00, 0xff, 0xfe, '\n', 0x80, 0x01}
