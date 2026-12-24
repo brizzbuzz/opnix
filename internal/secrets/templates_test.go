@@ -53,7 +53,7 @@ func TestWriteTemplateClearsSpecialPermissionBits(t *testing.T) {
 	if before.Mode().Perm() != 0600 {
 		t.Fatalf("unexpected setup mode: %v", before.Mode())
 	}
-	if err := writeTemplate(preparedOutput{path: path, content: content, mode: 0600, uid: -1, gid: -1}); err != nil {
+	if err := writeOutput(preparedOutput{path: path, content: content, mode: 0600, uid: -1, gid: -1}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(path)
@@ -224,7 +224,7 @@ func TestWriteTemplateReplacementAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeTemplate(preparedOutput{path: path, content: []byte("new"), mode: 0640, uid: -1, gid: -1}); err != nil {
+	if err := writeOutput(preparedOutput{path: path, content: []byte("new"), mode: 0640, uid: -1, gid: -1}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(path)
@@ -235,7 +235,7 @@ func TestWriteTemplateReplacementAndCleanup(t *testing.T) {
 	if err != nil || string(data) != "new" || os.SameFile(before, after) || after.Mode().Perm() != 0640 {
 		t.Fatalf("replacement: %q %v %v", data, after.Mode(), err)
 	}
-	if err := writeTemplate(preparedOutput{path: path, content: []byte("new"), mode: 0640, uid: -1, gid: -1}); err != nil {
+	if err := writeOutput(preparedOutput{path: path, content: []byte("new"), mode: 0640, uid: -1, gid: -1}); err != nil {
 		t.Fatal(err)
 	}
 	unchanged, err := os.Stat(path)
@@ -248,7 +248,7 @@ func TestWriteTemplateReplacementAndCleanup(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("ownership failure requires an unprivileged user")
 	}
-	if err := writeTemplate(preparedOutput{path: path, content: []byte("replacement"), mode: 0600, uid: 0, gid: -1}); err == nil {
+	if err := writeOutput(preparedOutput{path: path, content: []byte("replacement"), mode: 0600, uid: 0, gid: -1}); err == nil {
 		t.Fatal("expected chown failure")
 	}
 	data, err = os.ReadFile(path)
@@ -275,7 +275,7 @@ func TestWriteTemplateUnreadableDestination(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "app")
 			initial := preparedOutput{path: path, content: []byte("old"), mode: tc.initial, uid: -1, gid: -1}
-			if err := writeTemplate(initial); err != nil {
+			if err := writeOutput(initial); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.ReadFile(path); err == nil {
@@ -285,7 +285,7 @@ func TestWriteTemplateUnreadableDestination(t *testing.T) {
 			}
 			initial.content = []byte(tc.newContent)
 			initial.mode = tc.final
-			if err := writeTemplate(initial); err != nil {
+			if err := writeOutput(initial); err != nil {
 				t.Fatal(err)
 			}
 			info, err := os.Stat(path)
@@ -309,10 +309,10 @@ func TestWriteTemplateUnreadableDestinationReplacementFailure(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app")
-	if err := writeTemplate(preparedOutput{path: path, content: []byte("old"), mode: 0000, uid: -1, gid: -1}); err != nil {
+	if err := writeOutput(preparedOutput{path: path, content: []byte("old"), mode: 0000, uid: -1, gid: -1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeTemplate(preparedOutput{path: path, content: []byte("new"), mode: 0600, uid: 0, gid: -1}); err == nil {
+	if err := writeOutput(preparedOutput{path: path, content: []byte("new"), mode: 0600, uid: 0, gid: -1}); err == nil {
 		t.Fatal("expected chown failure")
 	}
 	if err := os.Chmod(path, 0600); err != nil {

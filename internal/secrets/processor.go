@@ -155,7 +155,7 @@ func (p *Processor) publish(prepared *preparedOutputs) (*ProcessResult, error) {
 		result.ProcessedCount++
 	}
 	for _, output := range prepared.templates {
-		if err := writeTemplate(output); err != nil {
+		if err := writeOutput(output); err != nil {
 			return nil, fmt.Errorf("writing template %q: %w", output.name, err)
 		}
 		result.Templates = append(result.Templates, TemplateResult{Name: output.name, Path: output.path, Services: output.services})
@@ -165,7 +165,7 @@ func (p *Processor) publish(prepared *preparedOutputs) (*ProcessResult, error) {
 }
 
 func writeSecret(output preparedOutput) error {
-	if err := replaceOutput(output); err != nil {
+	if err := writeOutput(output); err != nil {
 		return errors.FileOperationError(
 			fmt.Sprintf("Writing secret file for %s", output.name),
 			output.path, "Failed to write secret to file", err,
@@ -253,6 +253,9 @@ func (p *Processor) resolveSecretPathWithTemplate(secret config.Secret, secretNa
 // createSymlinks creates symlinks for a secret file
 func createSymlinks(targetPath string, symlinks []string, secretName string) error {
 	for i, symlinkPath := range symlinks {
+		if current, err := os.Readlink(symlinkPath); err == nil && current == targetPath {
+			continue
+		}
 		symlinkName := fmt.Sprintf("%s.symlinks[%d]", secretName, i)
 
 		// Create parent directory for symlink if needed
