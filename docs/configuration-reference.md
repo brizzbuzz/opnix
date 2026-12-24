@@ -160,7 +160,9 @@ Each secret in the `secrets` attribute set supports these options:
 
 **Destination checks:** OpNix checks the entire configuration before retrieving secrets or writing files. Parent directories may be symlinks. A field or binary file may point through a final symlink to an existing regular file; OpNix updates the target and leaves the link in place. A rendered template cannot use a final symlink. Dangling links, nonregular destinations (including directories, FIFOs and sockets), and conflicting outputs are rejected. Conflicts include aliases of the same target and using one output as a parent directory of another.
 
-**Publication:** OpNix writes each field, binary file or changed template to a private temporary file in the target directory, applies ownership and mode, closes it, then renames it into place. Readers that already have the old file open keep reading that version. Reopen the path to see the replacement. For ordinary outputs, omitted owner or group settings retain the corresponding IDs of an existing file.
+**Publication:** If an existing field, binary file or rendered template is readable and its bytes match, OpNix keeps the file and its modification time. It repairs ownership and permissions in place and leaves correct managed symlinks alone. If permissions prevent comparison, OpNix attempts replacement even if the bytes might match.
+
+For new or changed content, OpNix writes to a private temporary file in the target directory, applies ownership and mode, closes it, then renames it into place. Readers that already have the old file open keep reading that version. Reopen the path to see the replacement. For ordinary outputs, omitted owner or group settings retain the corresponding IDs of an existing file.
 
 The process needs permission to create and rename files in the target directory, not just write access to the old file. Use trusted directories. A failed write, metadata change on the staged file, close or rename leaves that destination intact. This guarantee is per file: earlier replacements are not rolled back if another output or managed symlink fails, and OpNix does not guarantee durability after a crash.
 

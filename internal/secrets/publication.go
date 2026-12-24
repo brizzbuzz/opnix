@@ -1,19 +1,87 @@
 package secrets
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 )
 
-// replaceOutput publishes one complete file. It does not sync to disk or
-// roll back earlier outputs if a later publication fails.
-func replaceOutput(output preparedOutput) error {
-	// Rename the resolved file, never the configured symlink itself.
+// writeOutput reconciles readable, identical files in place. Changed or
+// unreadable outputs use per-file atomic replacement.
+func writeOutput(output preparedOutput) error {
 	if output.target != "" {
 		output.path = output.target
 	}
+	info, err := os.Lstat(output.path)
+	if os.IsNotExist(err) {
+		return replaceOutput(output)
+	}
+	if err != nil {
+		return err
+	}
+	stat, err := checkOutputFile(output.path, info)
+	if err != nil {
+		return err
+	}
+	if info.Size() != int64(len(output.content)) {
+		return replaceOutput(output)
+	}
+	same, err := sameContent(output.path, output.content)
+	if err != nil && !os.IsPermission(err) {
+		return err
+	}
+	if !same {
+		return replaceOutput(output)
+	}
+
+	uid, gid := output.uid, output.gid
+	if uid == int(stat.Uid) {
+		uid = -1
+	}
+	if gid == int(stat.Gid) {
+		gid = -1
+	}
+	changeOwner := uid != -1 || gid != -1
+	if changeOwner {
+		if err := os.Chown(output.path, uid, gid); err != nil {
+			return err
+		}
+	}
+	// Chown can clear permission bits; restore the declared mode afterward.
+	const permissionBits = os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky
+	if changeOwner || info.Mode()&permissionBits != output.mode&permissionBits {
+		return os.Chmod(output.path, output.mode)
+	}
+	return nil
+}
+
+// sameContent compares a size-matched file without buffering a second copy
+// of a potentially large attachment.
+func sameContent(path string, content []byte) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, min(len(content), 32*1024))
+	for len(content) > 0 {
+		chunk := buf[:min(len(buf), len(content))]
+		if _, err := io.ReadFull(f, chunk); err != nil {
+			return false, err
+		}
+		if !bytes.Equal(chunk, content[:len(chunk)]) {
+			return false, nil
+		}
+		content = content[len(chunk):]
+	}
+	return true, nil
+}
+
+// replaceOutput publishes one complete file. It does not sync to disk or
+// roll back earlier outputs if a later publication fails.
+func replaceOutput(output preparedOutput) error {
 	dir := filepath.Dir(output.path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err

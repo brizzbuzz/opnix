@@ -1,14 +1,150 @@
 package secrets
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/brizzbuzz/opnix/internal/config"
 )
+
+func TestRepeatedOrdinaryPublication(t *testing.T) {
+	const ref = "op://Example/Service/credential"
+	for _, kind := range []config.SecretKind{config.SecretKindField, config.SecretKindFile} {
+		t.Run(string(kind), func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "data")
+			link := filepath.Join(t.TempDir(), "alias")
+			content := []byte("synthetic value")
+			if kind == config.SecretKindFile {
+				content = bytes.Repeat([]byte{0, 0xff, 0x80}, 22000)
+			}
+			client := &mockClient{secrets: map[string]string{ref: string(content)}, files: map[string][]byte{ref: content}}
+			p := NewProcessor(client, dir)
+			cfg := &config.Config{Secrets: []config.Secret{{Kind: kind, Reference: ref, Path: "data", Mode: "0640", Symlinks: []string{link}}}}
+			run := func() os.FileInfo {
+				t.Helper()
+				if _, err := p.Process(cfg); err != nil {
+					t.Fatal(err)
+				}
+				if data, err := os.ReadFile(link); err != nil || !bytes.Equal(data, content) {
+					t.Fatalf("wrong bytes through managed link: %v", err)
+				}
+				info, err := os.Stat(path)
+				if err != nil || info.Mode().Perm() != 0640 {
+					t.Fatal("expected declared mode")
+				}
+				return info
+			}
+			run()
+			past := time.Unix(1234567890, 0)
+			for _, name := range []string{path, filepath.Dir(link)} {
+				if err := os.Chtimes(name, past, past); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, drift := range []bool{false, true} {
+				if drift {
+					if err := os.Chmod(path, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				after := run()
+				if !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+					t.Errorf("identical content rewritten (mode drift: %v)", drift)
+				}
+				if info, err := os.Stat(filepath.Dir(link)); err != nil || !info.ModTime().Equal(past) {
+					t.Error("correct managed symlink recreated")
+				}
+			}
+			if err := os.Remove(link); err != nil {
+				t.Fatal(err)
+			}
+			if after := run(); !os.SameFile(before, after) {
+				t.Fatal("repairing a missing link replaced the file")
+			}
+
+			// A same-size rotation differing only in the last byte must still publish.
+			content[len(content)-1] ^= 1
+			client.secrets[ref] = string(content)
+			if after := run(); os.SameFile(before, after) {
+				t.Fatal("changed content did not use atomic replacement")
+			}
+		})
+	}
+}
+
+func TestUnchangedOutputRepairsGroup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data")
+	content := []byte("fixture")
+	if err := os.WriteFile(path, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, err := checkOutputFile(path, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gid := range groups {
+		if gid == int(stat.Gid) {
+			continue
+		}
+		if err := os.Chown(path, -1, gid); err != nil {
+			continue
+		}
+		output := preparedOutput{path: path, content: content, mode: 0600, uid: -1, gid: int(stat.Gid)}
+		if err := writeOutput(output); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		updated, err := checkOutputFile(path, after)
+		if err != nil || updated.Gid != stat.Gid || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+			t.Fatal("group was not repaired in place")
+		}
+		return
+	}
+	t.Skip("no alternate group available for ownership drift")
+}
+
+func TestOrdinaryPublicationUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "data")
+	if err := os.WriteFile(path, []byte("old"), 0000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("filesystem permits reading despite mode 0000")
+	} else if !os.IsPermission(err) {
+		t.Fatal(err)
+	}
+	const ref = "op://Example/Service/credential"
+	cfg := &config.Config{Secrets: []config.Secret{{Path: "data", Reference: ref}}}
+	client := &mockClient{secrets: map[string]string{ref: "new"}}
+	if _, err := NewProcessor(client, dir).Process(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "new" {
+		t.Fatalf("unreadable file was not replaced: %v", err)
+	}
+}
 
 // failingStage uses a real temporary file so the tests also exercise cleanup.
 type failingStage struct {

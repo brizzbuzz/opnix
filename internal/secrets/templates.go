@@ -1,7 +1,6 @@
 package secrets
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"os/user"
@@ -273,43 +272,4 @@ func checkOutputFile(path string, info os.FileInfo) (*syscall.Stat_t, error) {
 		return nil, fmt.Errorf("output has multiple hard links: %q; use symlinks instead", path)
 	}
 	return stat, nil
-}
-
-func writeTemplate(t preparedOutput) error {
-	if err := checkDestination(t.path); err != nil {
-		return err
-	}
-	info, err := os.Lstat(t.path)
-	if err == nil {
-		old, err := os.ReadFile(t.path)
-		if err != nil && !os.IsPermission(err) {
-			return err
-		}
-		if err == nil && bytes.Equal(old, t.content) {
-			stat, ok := info.Sys().(*syscall.Stat_t)
-			if !ok {
-				return fmt.Errorf("cannot inspect output ownership")
-			}
-			uid, gid := -1, -1
-			if t.uid != -1 && int(stat.Uid) != t.uid {
-				uid = t.uid
-			}
-			if t.gid != -1 && int(stat.Gid) != t.gid {
-				gid = t.gid
-			}
-			if uid != -1 || gid != -1 {
-				if err := os.Chown(t.path, uid, gid); err != nil {
-					return err
-				}
-			}
-			const permissionBits = os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky
-			if info.Mode()&permissionBits != t.mode&permissionBits || uid != -1 || gid != -1 {
-				return os.Chmod(t.path, t.mode)
-			}
-			return nil
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	return replaceOutput(t)
 }
