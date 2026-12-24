@@ -10,8 +10,10 @@
     nixpkgs,
     flake-utils,
     ...
-  }:
-    flake-utils.lib.eachDefaultSystem (system: let
+  }: let
+    systems = ["x86_64-linux" "aarch64-linux" "aarch64-darwin"];
+  in
+    flake-utils.lib.eachSystem systems (system: let
       pkgs = import nixpkgs {
         inherit system;
         # Allow unfree packages for test dependencies

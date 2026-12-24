@@ -106,6 +106,10 @@ sudo systemctl restart opnix-secrets.service
 
 ## Platform Support
 
+The flake builds for Linux (x86-64 and ARM64) and Apple silicon macOS.
+Intel Macs (`x86_64-darwin`) are no longer supported. Intel Mac users can
+stay on [v0.12.0](https://github.com/brizzbuzz/opnix/releases/tag/v0.12.0) or maintain a fork.
+
 | Platform | Module | Use Case |
 |----------|--------|----------|
 | **NixOS** | `nixosModules.default` | System-wide secret management |

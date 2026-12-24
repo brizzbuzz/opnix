@@ -54,7 +54,9 @@
           '';
         in "echo -n '${cfg}' >> .golangci.yaml"
       }
+    '';
 
+    checkPhase = ''
       golangci-lint run --allow-parallel-runners \
         --timeout=5m \
         --max-same-issues=20 \
@@ -178,54 +180,56 @@
       ];
     }).config;
 in {
-  hm-module-evaluation = assert !(hmConfig.programs.onepassword-secrets.placeholder ? fileSecret);
-  assert hmConfig.programs.onepassword-secrets.placeholder.defaultSecret == "<OPNIX:7ab73f276766e0ae10ed5dbd2bad50a3db7dda14a35a05a91df135dd3769adfa>";
-  assert hmConfig.programs.onepassword-secrets.templatePaths.appConfig == "/home/opnix-test/.config/app.conf";
-  assert hmConfig.programs.onepassword-secrets.secrets.defaultSecret.kind == "field";
-  assert hmConfig.programs.onepassword-secrets.secrets.fileSecret.kind == "file";
-    pkgs.runCommand "opnix-hm-module-evaluation" {
-      nativeBuildInputs = [pkgs.jq];
-      moduleScript = hmConfig.home.activation.retrieveOpnixSecrets;
-    } ''
-      config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-hm-opnix-declarative-secrets.json' | head -n1)
-      jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
-        any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
-        any(.secrets[]; .name == "fileSecret" and .kind == "file") and
-        any(.templates[]; .name == "appConfig" and .path == "/home/opnix-test/.config/app.conf" and .content == ("password=" + $marker) and .owner == "opnix-test" and .group == "${
-        if pkgs.stdenv.isDarwin
-        then "staff"
-        else "users"
-      }" and .mode == "0600")
-      ' "$config_file" >/dev/null
-      touch $out
-    '';
+  hm-module-evaluation =
+    assert !(hmConfig.programs.onepassword-secrets.placeholder ? fileSecret);
+    assert hmConfig.programs.onepassword-secrets.placeholder.defaultSecret == "<OPNIX:7ab73f276766e0ae10ed5dbd2bad50a3db7dda14a35a05a91df135dd3769adfa>";
+    assert hmConfig.programs.onepassword-secrets.templatePaths.appConfig == "/home/opnix-test/.config/app.conf";
+    assert hmConfig.programs.onepassword-secrets.secrets.defaultSecret.kind == "field";
+    assert hmConfig.programs.onepassword-secrets.secrets.fileSecret.kind == "file";
+      pkgs.runCommand "opnix-hm-module-evaluation" {
+        nativeBuildInputs = [pkgs.jq];
+        moduleScript = hmConfig.home.activation.retrieveOpnixSecrets;
+      } ''
+        config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-hm-opnix-declarative-secrets.json' | head -n1)
+        jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
+          any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
+          any(.secrets[]; .name == "fileSecret" and .kind == "file") and
+          any(.templates[]; .name == "appConfig" and .path == "/home/opnix-test/.config/app.conf" and .content == ("password=" + $marker) and .owner == "opnix-test" and .group == "${
+          if pkgs.stdenv.hostPlatform.isDarwin
+          then "staff"
+          else "users"
+        }" and .mode == "0600")
+        ' "$config_file" >/dev/null
+        touch $out
+      '';
 
-  darwin-module-evaluation = assert !(darwinConfig.services.onepassword-secrets.placeholder ? fileSecret);
-  assert darwinConfig.services.onepassword-secrets.placeholder.defaultSecret == "<OPNIX:7ab73f276766e0ae10ed5dbd2bad50a3db7dda14a35a05a91df135dd3769adfa>";
-  assert darwinConfig.services.onepassword-secrets.templatePaths.appConfig == "/usr/local/var/opnix/secrets/app.conf";
-  assert darwinConfig.services.onepassword-secrets.secrets.defaultSecret.kind == "field";
-  assert darwinConfig.services.onepassword-secrets.secrets.fileSecret.kind == "file";
-  assert darwinConfig.launchd.daemons.opnix-secrets.script != "";
-  assert !(darwinConfig.launchd.daemons.opnix-secrets.serviceConfig ? ProgramArguments);
-  assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.Label == "org.nixos.opnix-secrets";
-  assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.RunAtLoad;
-  assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.KeepAlive.SuccessfulExit == false;
-  assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.StandardErrorPath == "/var/log/opnix-secrets.log";
-  assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.StandardOutPath == "/var/log/opnix-secrets.log";
-    pkgs.runCommand "opnix-darwin-module-evaluation" {
-      nativeBuildInputs = [pkgs.jq];
-      moduleScript = darwinConfig.launchd.daemons.opnix-secrets.script;
-    } ''
-      config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
-      jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
-        any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
-        any(.secrets[]; .name == "fileSecret" and .kind == "file") and
-        any(.templates[]; .name == "appConfig" and .path == "/usr/local/var/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services == ["com.example.app"])
-      ' "$config_file" >/dev/null
-      touch $out
-    '';
+  darwin-module-evaluation =
+    assert !(darwinConfig.services.onepassword-secrets.placeholder ? fileSecret);
+    assert darwinConfig.services.onepassword-secrets.placeholder.defaultSecret == "<OPNIX:7ab73f276766e0ae10ed5dbd2bad50a3db7dda14a35a05a91df135dd3769adfa>";
+    assert darwinConfig.services.onepassword-secrets.templatePaths.appConfig == "/usr/local/var/opnix/secrets/app.conf";
+    assert darwinConfig.services.onepassword-secrets.secrets.defaultSecret.kind == "field";
+    assert darwinConfig.services.onepassword-secrets.secrets.fileSecret.kind == "file";
+    assert darwinConfig.launchd.daemons.opnix-secrets.script != "";
+    assert !(darwinConfig.launchd.daemons.opnix-secrets.serviceConfig ? ProgramArguments);
+    assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.Label == "org.nixos.opnix-secrets";
+    assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.RunAtLoad;
+    assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.KeepAlive.SuccessfulExit == false;
+    assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.StandardErrorPath == "/var/log/opnix-secrets.log";
+    assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.StandardOutPath == "/var/log/opnix-secrets.log";
+      pkgs.runCommand "opnix-darwin-module-evaluation" {
+        nativeBuildInputs = [pkgs.jq];
+        moduleScript = darwinConfig.launchd.daemons.opnix-secrets.script;
+      } ''
+        config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
+        jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
+          any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
+          any(.secrets[]; .name == "fileSecret" and .kind == "file") and
+          any(.templates[]; .name == "appConfig" and .path == "/usr/local/var/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services == ["com.example.app"])
+        ' "$config_file" >/dev/null
+        touch $out
+      '';
 })
-// pkgs.lib.optionalAttrs pkgs.stdenv.isLinux (let
+// pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (let
   nixosConfig = polling:
     (nixpkgs.lib.nixosSystem {
       inherit system;
@@ -257,32 +261,33 @@ in {
     interval = "45min";
   };
 in {
-  module-evaluation = assert !(defaultPollingConfig.services.onepassword-secrets.placeholder ? testFile);
-  assert defaultPollingConfig.services.onepassword-secrets.placeholder.testSecret == "<OPNIX:36f0f4b6056ac4d0a4b7dbb7c94597c1d44c9d6c84dc370121deedbde5049560>";
-  assert defaultPollingConfig.services.onepassword-secrets.templatePaths.appConfig == "/var/lib/opnix/secrets/app.conf";
-  assert builtins.elem "opnix-secrets.service" defaultPollingConfig.systemd.services.example.after;
-  assert builtins.elem "opnix-secrets.service" defaultPollingConfig.systemd.services.example.wants;
-  assert !(defaultPollingConfig.systemd.services ? opnix-secrets-poll);
-  assert !(defaultPollingConfig.systemd.timers ? opnix-secrets-poll);
-  assert defaultPollingConfig.services.onepassword-secrets.secrets.testSecret.kind == "field";
-  assert defaultPollingConfig.services.onepassword-secrets.secrets.testFile.kind == "file";
-  assert enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig.Type == "oneshot";
-  assert !(enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig ? RemainAfterExit);
-  assert nixpkgs.lib.hasInfix "systemctl stop opnix-secrets-watcher.path" enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
-  assert nixpkgs.lib.hasInfix "trap restore_watcher EXIT" enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
-  assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.OnActiveSec == "45min";
-  assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.OnUnitActiveSec == "45min";
-  assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.Unit == "opnix-secrets-poll.service";
-    pkgs.runCommand "opnix-module-evaluation" {
-      nativeBuildInputs = [pkgs.jq];
-      moduleScript = defaultPollingConfig.systemd.services.opnix-secrets.script;
-    } ''
-      config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
-      jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "testSecret"}>' '
-        any(.secrets[]; .name == "testSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
-        any(.secrets[]; .name == "testFile" and .kind == "file") and
-        any(.templates[]; .name == "appConfig" and .path == "/var/lib/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services.example.restart == true)
-      ' "$config_file" >/dev/null
-      touch $out
-    '';
+  module-evaluation =
+    assert !(defaultPollingConfig.services.onepassword-secrets.placeholder ? testFile);
+    assert defaultPollingConfig.services.onepassword-secrets.placeholder.testSecret == "<OPNIX:36f0f4b6056ac4d0a4b7dbb7c94597c1d44c9d6c84dc370121deedbde5049560>";
+    assert defaultPollingConfig.services.onepassword-secrets.templatePaths.appConfig == "/var/lib/opnix/secrets/app.conf";
+    assert builtins.elem "opnix-secrets.service" defaultPollingConfig.systemd.services.example.after;
+    assert builtins.elem "opnix-secrets.service" defaultPollingConfig.systemd.services.example.wants;
+    assert !(defaultPollingConfig.systemd.services ? opnix-secrets-poll);
+    assert !(defaultPollingConfig.systemd.timers ? opnix-secrets-poll);
+    assert defaultPollingConfig.services.onepassword-secrets.secrets.testSecret.kind == "field";
+    assert defaultPollingConfig.services.onepassword-secrets.secrets.testFile.kind == "file";
+    assert enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig.Type == "oneshot";
+    assert !(enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig ? RemainAfterExit);
+    assert nixpkgs.lib.hasInfix "systemctl stop opnix-secrets-watcher.path" enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
+    assert nixpkgs.lib.hasInfix "trap restore_watcher EXIT" enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
+    assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.OnActiveSec == "45min";
+    assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.OnUnitActiveSec == "45min";
+    assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.Unit == "opnix-secrets-poll.service";
+      pkgs.runCommand "opnix-module-evaluation" {
+        nativeBuildInputs = [pkgs.jq];
+        moduleScript = defaultPollingConfig.systemd.services.opnix-secrets.script;
+      } ''
+        config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
+        jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "testSecret"}>' '
+          any(.secrets[]; .name == "testSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
+          any(.secrets[]; .name == "testFile" and .kind == "file") and
+          any(.templates[]; .name == "appConfig" and .path == "/var/lib/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services.example.restart == true)
+        ' "$config_file" >/dev/null
+        touch $out
+      '';
 })
