@@ -120,7 +120,7 @@ func TestHashStoreChangeDetection(t *testing.T) {
 	}
 
 	// First check - should detect change (new file)
-	changed, err := store.hasChanged(testFile)
+	first, changed, err := store.observe(testFile)
 	if err != nil {
 		t.Fatalf("Failed to check for changes: %v", err)
 	}
@@ -129,8 +129,9 @@ func TestHashStoreChangeDetection(t *testing.T) {
 		t.Error("Expected change to be detected for new file")
 	}
 
-	// Second check with same content - should not detect change
-	changed, err = store.hasChanged(testFile)
+	// Only an accepted observation suppresses identical content.
+	store.Hashes[testFile] = first
+	_, changed, err = store.observe(testFile)
 	if err != nil {
 		t.Fatalf("Failed to check for changes: %v", err)
 	}
@@ -146,7 +147,7 @@ func TestHashStoreChangeDetection(t *testing.T) {
 	}
 
 	// Should detect change
-	changed, err = store.hasChanged(testFile)
+	_, changed, err = store.observe(testFile)
 	if err != nil {
 		t.Fatalf("Failed to check for changes: %v", err)
 	}
@@ -168,10 +169,12 @@ func TestHashStoreDetectsBinaryChanges(t *testing.T) {
 	if err := os.WriteFile(secretPath, first, 0600); err != nil {
 		t.Fatalf("Failed to write binary secret: %v", err)
 	}
-	if changed, err := store.hasChanged(secretPath); err != nil || !changed {
+	observed, changed, err := store.observe(secretPath)
+	if err != nil || !changed {
 		t.Fatalf("Expected initial binary content to be detected, changed=%v err=%v", changed, err)
 	}
-	if changed, err := store.hasChanged(secretPath); err != nil || changed {
+	store.Hashes[secretPath] = observed
+	if _, changed, err := store.observe(secretPath); err != nil || changed {
 		t.Fatalf("Expected identical binary content to be unchanged, changed=%v err=%v", changed, err)
 	}
 
@@ -180,7 +183,7 @@ func TestHashStoreDetectsBinaryChanges(t *testing.T) {
 	if err := os.WriteFile(secretPath, second, 0600); err != nil {
 		t.Fatalf("Failed to update binary secret: %v", err)
 	}
-	if changed, err := store.hasChanged(secretPath); err != nil || !changed {
+	if _, changed, err := store.observe(secretPath); err != nil || !changed {
 		t.Fatalf("Expected binary byte change to be detected, changed=%v err=%v", changed, err)
 	}
 }
@@ -376,28 +379,8 @@ func TestManagerDryRun(t *testing.T) {
 
 func TestProcessSecretChanges(t *testing.T) {
 	tempDir := t.TempDir()
-	hashFile := filepath.Join(tempDir, "test-hashes.json")
-
-	cfg := config.SystemdIntegration{
-		Enable:          true,
-		RestartOnChange: true,
-		ChangeDetection: config.ChangeDetection{
-			Enable:   true,
-			HashFile: hashFile,
-		},
-		ErrorHandling: config.ErrorHandling{
-			ContinueOnError: true,
-			MaxRetries:      1,
-		},
-	}
-
-	manager, err := NewManager(cfg)
-	if err != nil {
-		t.Skipf("systemctl not available, skipping test: %v", err)
-		return
-	}
-
-	// Enable dry run to avoid actual systemctl calls
+	manager := checkpointManager(t, tempDir, false)
+	checkpointFile(t, tempDir, "test-service.status", "ActiveState=active\n")
 	manager.SetDryRun(true)
 
 	// Create test secret file
@@ -419,15 +402,30 @@ func TestProcessSecretChanges(t *testing.T) {
 	}
 
 	// Process changes - should not fail in dry run
-	err = manager.ProcessSecretChanges(secrets, secretPaths)
-	if err != nil {
+	if err := manager.ProcessSecretChanges(secrets, secretPaths); err != nil {
 		t.Errorf("ProcessSecretChanges failed: %v", err)
 	}
 
-	// Check that hash store was created and saved
-	if _, err := os.Stat(hashFile); os.IsNotExist(err) {
-		t.Error("Expected hash file to be created")
+	if _, err := os.Stat(manager.hashStore.filePath); !os.IsNotExist(err) || len(manager.hashStore.Hashes) != 0 {
+		t.Error("dry run acknowledged an undispatched action")
 	}
+}
+
+func seededHashStore(t *testing.T, hashFile, secretPath string) *HashStore {
+	t.Helper()
+	store, err := NewHashStore(hashFile)
+	if err != nil {
+		t.Fatalf("Failed to create hash store: %v", err)
+	}
+	observed, _, err := store.observe(secretPath)
+	if err != nil {
+		t.Fatalf("Failed to seed hash store: %v", err)
+	}
+	store.Hashes[secretPath] = observed
+	if err := store.save(); err != nil {
+		t.Fatalf("Failed to save seeded hash store: %v", err)
+	}
+	return store
 }
 
 func TestProcessSecretChangesRecoversDependencyBlockedServices(t *testing.T) {
@@ -448,16 +446,7 @@ func TestProcessSecretChangesRecoversDependencyBlockedServices(t *testing.T) {
 		t.Fatalf("Failed to create test secret: %v", err)
 	}
 
-	store, err := NewHashStore(hashFile)
-	if err != nil {
-		t.Fatalf("Failed to create hash store: %v", err)
-	}
-	if _, err := store.hasChanged(secretPath); err != nil {
-		t.Fatalf("Failed to seed hash store: %v", err)
-	}
-	if err := store.save(); err != nil {
-		t.Fatalf("Failed to save seeded hash store: %v", err)
-	}
+	store := seededHashStore(t, hashFile, secretPath)
 
 	manager := &Manager{
 		config: config.SystemdIntegration{
@@ -514,16 +503,7 @@ func TestProcessSecretChangesRestartsChangedServicesWithoutBlocking(t *testing.T
 		t.Fatalf("Failed to create test secret: %v", err)
 	}
 
-	store, err := NewHashStore(hashFile)
-	if err != nil {
-		t.Fatalf("Failed to create hash store: %v", err)
-	}
-	if _, err := store.hasChanged(secretPath); err != nil {
-		t.Fatalf("Failed to seed hash store: %v", err)
-	}
-	if err := store.save(); err != nil {
-		t.Fatalf("Failed to save seeded hash store: %v", err)
-	}
+	store := seededHashStore(t, hashFile, secretPath)
 
 	if err := os.WriteFile(secretPath, []byte("new-secret-content"), 0600); err != nil {
 		t.Fatalf("Failed to update test secret: %v", err)
@@ -588,16 +568,7 @@ func TestProcessSecretChangesStartsChangedDependencyBlockedServices(t *testing.T
 		t.Fatalf("Failed to create test secret: %v", err)
 	}
 
-	store, err := NewHashStore(hashFile)
-	if err != nil {
-		t.Fatalf("Failed to create hash store: %v", err)
-	}
-	if _, err := store.hasChanged(secretPath); err != nil {
-		t.Fatalf("Failed to seed hash store: %v", err)
-	}
-	if err := store.save(); err != nil {
-		t.Fatalf("Failed to save seeded hash store: %v", err)
-	}
+	store := seededHashStore(t, hashFile, secretPath)
 
 	if err := os.WriteFile(secretPath, []byte("new-secret-content"), 0600); err != nil {
 		t.Fatalf("Failed to update test secret: %v", err)
@@ -662,16 +633,7 @@ func TestProcessSecretChangesSkipsHealthyServicesWhenUnchanged(t *testing.T) {
 		t.Fatalf("Failed to create test secret: %v", err)
 	}
 
-	store, err := NewHashStore(hashFile)
-	if err != nil {
-		t.Fatalf("Failed to create hash store: %v", err)
-	}
-	if _, err := store.hasChanged(secretPath); err != nil {
-		t.Fatalf("Failed to seed hash store: %v", err)
-	}
-	if err := store.save(); err != nil {
-		t.Fatalf("Failed to save seeded hash store: %v", err)
-	}
+	store := seededHashStore(t, hashFile, secretPath)
 
 	manager := &Manager{
 		config: config.SystemdIntegration{
@@ -741,7 +703,7 @@ func TestSignalServiceAction(t *testing.T) {
 			m := &Manager{config: cfg, systemctl: writeFakeSystemctl(t, dir)}
 			action := ServiceAction{Name: "app.service", Signal: tc.signal, Restart: true}
 			synctest.Test(t, func(t *testing.T) {
-				if err := m.processServiceActions([]ServiceAction{action}); (err != nil) != tc.wantErr {
+				if err := m.executeServiceAction(action); (err != nil) != tc.wantErr {
 					t.Errorf("dispatch error = %v, want error = %t", err, tc.wantErr)
 				}
 			})
@@ -779,6 +741,7 @@ case "$1" in
     ;;
   --no-block)
     printf '%s %s %s\n' "$1" "$2" "$3" >> "$FAKE_SYSTEMCTL_LOG"
+    if [ "$3" = "${FAKE_REJECT_UNIT:-}" ]; then exit 1; fi
     ;;
   start|restart|reload|try-restart)
     printf '%s %s\n' "$1" "$2" >> "$FAKE_SYSTEMCTL_LOG"

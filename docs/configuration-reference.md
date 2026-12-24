@@ -336,6 +336,10 @@ services.onepassword-secrets.systemdIntegration = {
 - **Default**: `true`
 - **Description**: Enable content-based change detection
 
+OpNix records an output's new digest only after systemd accepts all required requests for that output. A shared unit gets one request, and its result applies to every changed output that depends on it. Outputs with no service actions can be recorded immediately. With detection disabled, OpNix requests the configured actions on every run without saving digests.
+
+Acceptance of a nonblocking request does not mean the service finished starting or loaded the new data. A failed request or status check leaves the affected digest pending. If saving state fails, the old checkpoint remains in effect. A later run can repeat an accepted request, so configure actions that are safe to repeat.
+
 ##### `changeDetection.hashFile`
 - **Type**: `str`
 - **Default**: `"/var/lib/opnix/secret-hashes.json"`
@@ -381,7 +385,7 @@ retrieval.
 ##### `errorHandling.continueOnError`
 - **Type**: `bool`
 - **Default**: `true`
-- **Description**: Continue processing other secrets if one fails
+- **Description**: Continue processing other units after a systemd error and report a warning. If a status check fails, OpNix still tries the configured change action but does not acknowledge it. With this option disabled, the first status or dispatch error stops further requests and a state-save failure is an error. Independently accepted outputs can still be recorded.
 
 ##### `errorHandling.maxRetries`
 - **Type**: Non-negative integer
