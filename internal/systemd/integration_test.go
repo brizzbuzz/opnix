@@ -13,14 +13,14 @@ import (
 )
 
 // mockSystemdIntegration creates a test systemd integration config
-func mockSystemdIntegration() config.SystemdIntegration {
+func mockSystemdIntegration(t *testing.T) config.SystemdIntegration {
 	return config.SystemdIntegration{
 		Enable:          true,
 		Services:        []string{"caddy", "postgresql"},
 		RestartOnChange: true,
 		ChangeDetection: config.ChangeDetection{
 			Enable:   true,
-			HashFile: "/tmp/test-hashes.json",
+			HashFile: filepath.Join(t.TempDir(), "test-hashes.json"),
 		},
 		ErrorHandling: config.ErrorHandling{
 			RollbackOnFailure: false,
@@ -32,7 +32,7 @@ func mockSystemdIntegration() config.SystemdIntegration {
 
 func TestNewManager(t *testing.T) {
 	// Test with systemctl available (most systems)
-	cfg := mockSystemdIntegration()
+	cfg := mockSystemdIntegration(t)
 	manager, err := NewManager(cfg)
 
 	if err != nil {
@@ -186,7 +186,7 @@ func TestHashStoreDetectsBinaryChanges(t *testing.T) {
 }
 
 func TestExtractServiceActions(t *testing.T) {
-	cfg := mockSystemdIntegration()
+	cfg := mockSystemdIntegration(t)
 	manager := &Manager{config: cfg}
 
 	tests := []struct {
@@ -286,7 +286,7 @@ func TestExtractServiceActions(t *testing.T) {
 }
 
 func TestServiceActionConfiguration(t *testing.T) {
-	cfg := mockSystemdIntegration()
+	cfg := mockSystemdIntegration(t)
 	manager := &Manager{config: cfg}
 
 	secret := config.Secret{
@@ -352,7 +352,7 @@ func TestServiceActionConfiguration(t *testing.T) {
 }
 
 func TestManagerDryRun(t *testing.T) {
-	cfg := mockSystemdIntegration()
+	cfg := mockSystemdIntegration(t)
 	manager, err := NewManager(cfg)
 	if err != nil {
 		t.Skipf("systemctl not available, skipping test: %v", err)
@@ -810,6 +810,10 @@ func TestHashStoreFileOperations(t *testing.T) {
 		t.Fatalf("Failed to create hash store with nested path: %v", err)
 	}
 
+	if info, err := os.Stat(filepath.Dir(hashFile)); err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal("new state directory is not private")
+	}
+
 	// Add a hash and save
 	store.Hashes["test"] = SecretHash{
 		Path:         "test",
@@ -822,8 +826,8 @@ func TestHashStoreFileOperations(t *testing.T) {
 	}
 
 	// Verify file was created
-	if _, err := os.Stat(hashFile); os.IsNotExist(err) {
-		t.Error("Hash file was not created")
+	if info, err := os.Stat(hashFile); err != nil || info.Mode().Perm() != 0600 {
+		t.Error("Hash file was not created privately")
 	}
 
 	// Verify content is valid JSON

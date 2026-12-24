@@ -55,6 +55,19 @@ services.onepassword-secrets.secrets.serviceCredential = {
 };
 ```
 
+#### Private Change State
+
+Use a dedicated, persistent directory for the NixOS service's change history. Keep it separate from published secrets. OpNix creates missing state directories but does not adjust existing parent permissions.
+
+```nix
+services.onepassword-secrets.systemdIntegration.changeDetection = {
+  enable = true;
+  hashFile = "/var/lib/opnix/state/changes.json";
+};
+```
+
+If moving an existing installation, migrate its valid state file with mode `0600` to avoid treating all outputs as changed.
+
 #### Custom Path with Service Integration
 ```nix
 services.onepassword-secrets.secrets = {
