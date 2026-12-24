@@ -138,18 +138,26 @@ func (m *Manager) dispatch(plan *changePlan) error {
 	return nil
 }
 
-// acknowledge publishes only eligible observations, including outputs with
-// no actions. Keep memory at the durable checkpoint if replacement fails.
+// acknowledge advances only accepted outputs. Keep memory at the durable
+// checkpoint if replacement fails.
 func (hs *HashStore) acknowledge(pending []observation) error {
 	next := HashStore{filePath: hs.filePath}
 	for _, output := range pending {
+		entry := output.hash
 		if slices.ContainsFunc(output.required, func(unit *plannedUnit) bool { return !unit.accepted }) {
-			continue
+			// Some consumers may have loaded the intermediate value. Retry
+			// even if the file reverts to its last acknowledged bytes.
+			previous, known := hs.Hashes[entry.Path]
+			if !known || previous.Pending {
+				continue // Missing and already-pending entries retry automatically.
+			}
+			entry = previous
+			entry.Pending = true
 		}
 		if next.Hashes == nil {
 			next.Hashes = maps.Clone(hs.Hashes)
 		}
-		next.Hashes[output.hash.Path] = output.hash
+		next.Hashes[entry.Path] = entry
 	}
 	if next.Hashes == nil {
 		return nil

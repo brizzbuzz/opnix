@@ -338,7 +338,9 @@ services.onepassword-secrets.systemdIntegration = {
 
 OpNix records an output's new digest only after systemd accepts all required requests for that output. A shared unit gets one request, and its result applies to every changed output that depends on it. Outputs with no service actions can be recorded immediately. With detection disabled, OpNix requests the configured actions on every run without saving digests.
 
-Acceptance of a nonblocking request does not mean the service finished starting or loaded the new data. A failed request or status check leaves the affected digest pending. If saving state fails, the old checkpoint remains in effect. A later run can repeat an accepted request, so configure actions that are safe to repeat.
+Acceptance of a nonblocking request does not mean the service finished starting or loaded the new data. A failed request or status check leaves the output pending. If saving state fails, the old checkpoint remains in effect.
+
+For example, if one unit accepts a restart and a second unit rejects it, the next refresh retries both for that output. It uses the current file, even if the value changed again or reverted before the retry. Other outputs whose requests succeeded do not need to be retried. Configure actions that are safe to repeat.
 
 ##### `changeDetection.hashFile`
 - **Type**: `str`
