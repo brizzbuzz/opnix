@@ -488,12 +488,13 @@ func (m *Manager) executeServiceAction(action ServiceAction) error {
 		fmt.Printf("INFO: Reloading service %s\n", action.Name)
 	}
 
-	// Execute with retry logic
+	// Positive maxRetries values count the initial attempt for compatibility.
+	maxAttempts := max(1, m.config.ErrorHandling.MaxRetries)
 	var lastErr error
-	for attempt := 0; attempt < m.config.ErrorHandling.MaxRetries; attempt++ {
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if attempt > 0 {
 			fmt.Printf("INFO: Retrying service action for %s (attempt %d/%d)\n",
-				action.Name, attempt+1, m.config.ErrorHandling.MaxRetries)
+				action.Name, attempt+1, maxAttempts)
 			time.Sleep(time.Duration(attempt) * time.Second)
 		}
 

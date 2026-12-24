@@ -62,6 +62,12 @@ services.onepassword-secrets.secrets = {
 };
 ```
 
+To attempt each systemd action once without retrying it, set:
+
+```nix
+services.onepassword-secrets.systemdIntegration.errorHandling.maxRetries = 0;
+```
+
 #### Home Manager User Secrets
 ```nix
 programs.onepassword-secrets.secrets = {

@@ -307,9 +307,9 @@ in {
                 };
 
                 maxRetries = lib.mkOption {
-                  type = lib.types.int;
+                  type = lib.types.ints.unsigned;
                   default = 3;
-                  description = "Maximum number of retry attempts for failed operations";
+                  description = "Maximum total attempts per systemd action, including the initial attempt. Both 0 and 1 mean one attempt.";
                 };
               };
             };

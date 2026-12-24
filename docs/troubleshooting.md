@@ -458,15 +458,7 @@ ERROR: request timeout after 30 seconds
    opnix secret --help | grep -i timeout
    ```
 
-3. **Retry mechanism:**
-   ```nix
-   services.onepassword-secrets.systemdIntegration = {
-     errorHandling = {
-       maxRetries = 5;
-       continueOnError = true;
-     };
-   };
-   ```
+Changing `systemdIntegration.errorHandling.maxRetries` will not help with 1Password timeouts. It controls systemd actions only.
 
 ### Issue: 1Password Rate Limit Exceeded
 

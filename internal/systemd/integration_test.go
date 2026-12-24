@@ -716,14 +716,17 @@ func TestProcessSecretChangesSkipsHealthyServicesWhenUnchanged(t *testing.T) {
 
 func TestSignalServiceAction(t *testing.T) {
 	for _, tc := range []struct {
-		name, signal, failure string
-		attempts              int
-		wantErr               bool
+		name, signal, failure, policy string
+		attempts                      int
+		wantErr                       bool
 	}{
-		{"success", "SIGHUP", "", 1, false},
-		{"invalid signal", "NOT A SIGNAL", "", 1, true},
-		{"failed dispatch", "SIGHUP", "always", 1, true},
-		{"retry", "SIGHUP", "once", 2, false},
+		{"omitted", "SIGHUP", "", `{}`, 1, false},
+		{"zero", "SIGHUP", "always", `{"maxRetries":0}`, 1, true},
+		{"success", "SIGHUP", "", `{"maxRetries":1}`, 1, false},
+		{"invalid signal", "NOT A SIGNAL", "", `{"maxRetries":1}`, 1, true},
+		{"failed dispatch", "SIGHUP", "always", `{"maxRetries":1}`, 1, true},
+		{"retry", "SIGHUP", "once", `{"maxRetries":3}`, 2, false},
+		{"exhausted", "SIGHUP", "always", `{"maxRetries":3}`, 3, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -731,12 +734,14 @@ func TestSignalServiceAction(t *testing.T) {
 			t.Setenv("PATH", dir) // Never fall back to a host kill or systemctl.
 			t.Setenv("FAKE_SYSTEMCTL_LOG", log)
 			t.Setenv("FAKE_FAILURE", tc.failure)
-			cfg := mockSystemdIntegration()
-			cfg.ErrorHandling.MaxRetries = tc.attempts
+			var cfg config.SystemdIntegration
+			if err := json.Unmarshal([]byte(tc.policy), &cfg.ErrorHandling); err != nil {
+				t.Fatal(err)
+			}
 			m := &Manager{config: cfg, systemctl: writeFakeSystemctl(t, dir)}
 			action := ServiceAction{Name: "app.service", Signal: tc.signal, Restart: true}
 			synctest.Test(t, func(t *testing.T) {
-				if err := m.executeServiceAction(action); (err != nil) != tc.wantErr {
+				if err := m.processServiceActions([]ServiceAction{action}); (err != nil) != tc.wantErr {
 					t.Errorf("dispatch error = %v, want error = %t", err, tc.wantErr)
 				}
 			})
