@@ -85,7 +85,7 @@ func (p *Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 		resolvedSecrets, err = p.client.ResolveSecrets(fieldReferences)
 		if err != nil {
 			if len(cfg.Templates) > 0 {
-				return nil, fmt.Errorf("failed to resolve template sources")
+				return nil, redactedResolutionError{"failed to resolve template sources", errors.ExitCode(err)}
 			}
 			return nil, wrapResolutionError(err)
 		}
@@ -96,7 +96,7 @@ func (p *Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 		resolvedFiles, err = p.client.ResolveFiles(fileReferences)
 		if err != nil {
 			if len(cfg.Templates) > 0 {
-				return nil, fmt.Errorf("failed to resolve secret sources")
+				return nil, redactedResolutionError{"failed to resolve secret sources", errors.ExitCode(err)}
 			}
 			return nil, wrapResolutionError(err)
 		}
@@ -273,6 +273,15 @@ func uniqueReferencesByKind(secrets []config.Secret) ([]string, []string) {
 	}
 	return fields, files
 }
+
+// Keep the exit status without retaining provider details in the error chain.
+type redactedResolutionError struct {
+	message string
+	code    int
+}
+
+func (e redactedResolutionError) Error() string { return e.message }
+func (e redactedResolutionError) ExitCode() int { return e.code }
 
 func wrapResolutionError(err error) error {
 	suggestions := []string{

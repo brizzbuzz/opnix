@@ -5,19 +5,21 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/brizzbuzz/opnix/internal/config"
+	opnixerrors "github.com/brizzbuzz/opnix/internal/errors"
 	"github.com/brizzbuzz/opnix/internal/secrets"
 	"github.com/brizzbuzz/opnix/internal/systemd"
 )
 
-type testClient struct{ err error }
+type testClient struct{ err, fileErr error }
 
 func (c testClient) ResolveSecrets([]string) (map[string]string, error) {
 	return map[string]string{"op://Example/Service/password": "value"}, c.err
 }
-func (c testClient) ResolveFiles([]string) (map[string][]byte, error) { return nil, c.err }
+func (c testClient) ResolveFiles([]string) (map[string][]byte, error) { return nil, c.fileErr }
 
 type testProcessor struct{ result *secrets.ProcessResult }
 
@@ -54,6 +56,90 @@ func TestSecretRunPassesProcessedOutputs(t *testing.T) {
 	if !reflect.DeepEqual(manager.outputs, want) {
 		t.Fatalf("outputs = %#v, want %#v", manager.outputs, want)
 	}
+}
+
+func TestSecretProviderExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		kind opnixerrors.ProviderErrorKind
+		code int
+	}{
+		{opnixerrors.ProviderErrorMissingReference, 65},
+		{opnixerrors.ProviderErrorRateLimited, 75},
+		{opnixerrors.ProviderErrorTransient, 1},
+	} {
+		for _, source := range []string{"field", "file"} {
+			for _, mode := range []string{"plain", "template"} {
+				t.Run(string(tc.kind)+"/"+source+"/"+mode, func(t *testing.T) {
+					code, diagnostic := runProviderFailure(t, tc.kind, source, mode == "template")
+					if code != tc.code {
+						t.Errorf("exit code = %d, want %d", code, tc.code)
+					}
+					if mode == "template" {
+						want := "ERROR: failed to resolve template sources"
+						if source == "file" {
+							want = "ERROR: failed to resolve secret sources"
+						}
+						if diagnostic != want {
+							t.Error("expected only the sanitized resolution error")
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func runProviderFailure(t *testing.T, kind opnixerrors.ProviderErrorKind, source string, withTemplate bool) (int, string) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"config", "token", "field", "file", "app"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.Config{Secrets: []config.Secret{
+		{Name: "password", Path: "field", Reference: "op://Example/Service/password"},
+		{Kind: config.SecretKindFile, Path: "file", Reference: "op://Example/Service/archive.bin"},
+	}}
+	if withTemplate {
+		cfg.Templates = []config.Template{{Name: "app", Path: "app", Content: config.Placeholder("password")}}
+	}
+	failure := &opnixerrors.ProviderError{Kind: kind, Issue: "private-detail"}
+	resolutionErr := &opnixerrors.ProviderResolutionError{Failures: []*opnixerrors.ProviderError{failure}}
+	client := testClient{}
+	if source == "file" {
+		failure.Reference = cfg.Secrets[1].Reference
+		client.fileErr = resolutionErr
+	} else {
+		failure.Reference = cfg.Secrets[0].Reference
+		client.err = resolutionErr
+	}
+	s := newSecretCommand()
+	s.configFile, s.tokenFile, s.outputDir = filepath.Join(dir, "config"), filepath.Join(dir, "token"), dir
+	s.loadConfig = func(string) (*config.Config, error) { return cfg, nil }
+	s.newClient = func(string) (secrets.SecretClient, error) { return client, nil }
+
+	stderr, err := os.CreateTemp(dir, "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stderr
+	os.Stderr = stderr
+	defer func() { os.Stderr = original }()
+	code := run([]string{"opnix", "secret"}, []command{s})
+	if err := stderr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output, err := os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"field", "file", "app"} {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != "old" {
+			t.Errorf("%s changed after failed resolution", name)
+		}
+	}
+	return code, strings.TrimSpace(string(output))
 }
 
 func TestSecretRunFailureDoesNotMutateOutput(t *testing.T) {
