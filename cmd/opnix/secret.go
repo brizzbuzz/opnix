@@ -3,7 +3,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"log"
 	"os"
 
 	"github.com/brizzbuzz/opnix/internal/config"
@@ -20,7 +19,7 @@ type secretProcessor interface {
 }
 
 type systemdManager interface {
-	ProcessOutputChanges([]systemd.Output) error
+	ApplyOutputChanges([]systemd.Output) (systemd.Outcome, error)
 }
 
 type secretCommand struct {
@@ -65,21 +64,11 @@ func (s *secretCommand) Init(args []string) error {
 }
 
 func (s *secretCommand) Run() error {
-	// Pre-flight checks
-	if err := s.validatePrerequisites(); err != nil {
-		return err
-	}
-
-	// Load configuration with improved error handling
 	cfg, err := s.loadConfig(s.configFile)
 	if err != nil {
-		// Error already has context from config.Load
-		return err
+		return fmt.Errorf("refresh=failed failure=configuration; check configuration access and declarations")
 	}
-
-	log.Printf("Loaded configuration with %d secrets and %d templates", len(cfg.Secrets), len(cfg.Templates))
-
-	// Initialize 1Password client with validation
+	report := refreshReport{requested: len(cfg.Secrets) + len(cfg.Templates)}
 	client, err := s.newClient(s.tokenFile)
 	if err != nil {
 		if access, ok := err.(*errors.OpnixError); ok && access.Component == "authentication" {
@@ -95,74 +84,70 @@ func (s *secretCommand) Run() error {
 			files := secrets.InspectOutputs(cfg, s.outputDir)
 			return fmt.Errorf("refresh skipped: %s; outputs: present=%d missing=%d unknown=%d (contents and freshness not verified)", reason, files.Present, files.Missing, files.Unknown)
 		}
-		return err
+		return report.failure("client", err)
 	}
 
-	log.Printf("Initialized 1Password client successfully")
-
-	// Process secrets with detailed progress
-	processor := s.processorFactory(client, s.outputDir)
-	result, err := processor.Process(cfg)
+	result, err := s.processorFactory(client, s.outputDir).Process(cfg)
 	if err != nil {
-		// Error already has context from processor.Process
-		return err
-	}
-
-	log.Printf("Successfully processed %d secrets and %d templates to %s", result.ProcessedCount, len(result.Templates), s.outputDir)
-
-	// Process systemd integration if enabled
-	if cfg.SystemdIntegration.Enable {
-		log.Printf("Processing systemd integration for %d services", len(cfg.SystemdIntegration.Services))
-
-		systemdManager, err := s.systemdFactory(cfg.SystemdIntegration)
-		if err != nil {
-			return errors.WrapWithSuggestions(
-				err,
-				"Initializing systemd integration",
-				"systemd integration",
-				[]string{
-					"Ensure systemctl is available in PATH",
-					"Check if running on a systemd-enabled system",
-					"Consider disabling systemd integration if not needed",
-				},
-			)
+		if publication, ok := err.(*secrets.PublicationError); ok {
+			report.published = publication.Completed
+			return report.failure("publication", err)
 		}
-
+		switch errors.ExitCode(err) {
+		case errors.ExitCodeMissingReference:
+			return report.failure("reference", err)
+		case errors.ExitCodeRateLimited:
+			return report.failure("rate_limit", err)
+		}
+		return report.failure("processing", err)
+	}
+	report.published = result.ProcessedCount + len(result.Templates)
+	if cfg.SystemdIntegration.Enable {
+		manager, err := s.systemdFactory(cfg.SystemdIntegration)
+		if err != nil {
+			if err == systemd.ErrInvalidState {
+				return report.failure("invalid_change_state", err)
+			}
+			return report.failure("systemd_init", err)
+		}
 		outputs := systemd.SecretOutputs(cfg.Secrets, result.SecretPaths)
 		for _, template := range result.Templates {
 			outputs = append(outputs, systemd.Output{Name: "template:" + template.Name, Path: template.Path, Services: template.Services})
 		}
-		if err := systemdManager.ProcessOutputChanges(outputs); err != nil {
-			return errors.WrapWithSuggestions(
-				err,
-				"Processing systemd service changes",
-				"systemd integration",
-				[]string{
-					"Check if specified services exist and are accessible",
-					"Verify systemctl permissions",
-					"Review systemd integration configuration",
-					"Check systemd service logs: journalctl -u <service-name>",
-				},
-			)
+		report.services, err = manager.ApplyOutputChanges(outputs)
+		if err != nil {
+			return report.failure("systemd", err)
 		}
-
-		log.Printf("Successfully processed systemd integration")
 	}
-
+	o := report.services
+	if o.Pending+o.ObservationErrors+o.StatusErrors+o.DispatchErrors+o.SaveErrors > 0 {
+		fmt.Fprintln(os.Stderr, "WARNING: refresh=partial", report)
+	} else {
+		fmt.Fprintln(os.Stderr, "INFO: refresh=complete", report)
+	}
 	return nil
 }
 
-// validatePrerequisites performs pre-flight checks before processing
-func (s *secretCommand) validatePrerequisites() error {
-	// Check if config file exists
-	if _, err := os.Stat(s.configFile); os.IsNotExist(err) {
-		return errors.FileOperationError(
-			"Checking configuration file",
-			s.configFile,
-			"Configuration file does not exist",
-			err,
-		)
-	}
-
-	return nil
+type refreshReport struct {
+	requested, published int
+	services             systemd.Outcome
 }
+
+func (r refreshReport) String() string {
+	o := r.services
+	return fmt.Sprintf("requested=%d published=%d accepted=%d pending=%d recovery=%d observation_errors=%d status_errors=%d dispatch_errors=%d save_errors=%d",
+		r.requested, r.published, o.Accepted, o.Pending, o.Recovery, o.ObservationErrors, o.StatusErrors, o.DispatchErrors, o.SaveErrors)
+}
+
+// Keep the exit code, never the underlying provider, filesystem or service error.
+func (r refreshReport) failure(class string, err error) error {
+	return refreshFailure{fmt.Sprintf("refresh=failed failure=%s %s", class, r), errors.ExitCode(err)}
+}
+
+type refreshFailure struct {
+	message string
+	code    int
+}
+
+func (f refreshFailure) Error() string { return f.message }
+func (f refreshFailure) ExitCode() int { return f.code }

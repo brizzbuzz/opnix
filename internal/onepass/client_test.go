@@ -148,9 +148,24 @@ func TestNewClientRetriesTransientInitializationFailures(t *testing.T) {
 		}}}, nil
 	}
 
+	log, err := os.CreateTemp(t.TempDir(), "retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stderr
+	os.Stderr = log
 	client, err := NewClient("")
+	os.Stderr = original
 	if err != nil {
 		t.Fatalf("expected client initialization to succeed after retries: %v", err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(log.Name())
+	const want = "WARNING: Initializing 1Password client attempt 1/3 failed; retrying\nWARNING: Initializing 1Password client attempt 2/3 failed; retrying\n"
+	if err != nil || string(got) != want {
+		t.Fatal("unexpected provider retry diagnostics")
 	}
 
 	if attempts != 3 {

@@ -39,9 +39,7 @@ sudo cat /etc/opnix-token | wc -c  # Should be > 0
 
 **Successful Operation:**
 ```
-INFO: Starting OpNix secret deployment
-INFO: Processing 3 secrets
-INFO: Successfully deployed all secrets
+INFO: refresh=complete requested=3 published=3 accepted=1 pending=0 recovery=0 observation_errors=0 status_errors=0 dispatch_errors=0 save_errors=0
 ```
 
 **Warning Patterns:**
@@ -51,10 +49,10 @@ WARNING: Refresh skipped: token file missing; output availability unknown
 
 **Error Patterns:**
 ```
-ERROR: Authentication failed
-ERROR: Cannot write secret file
-ERROR: 1Password reference not found
+ERROR: refresh=failed failure=publication requested=3 published=1 accepted=0 pending=0 recovery=0 observation_errors=0 status_errors=0 dispatch_errors=0 save_errors=0
 ```
+
+A publication failure can leave mixed versions. Check output directory permissions and retry the whole configuration. For `failure=reference` (65), check references and account access. For `failure=rate_limit` (75), wait for the reset window. For `failure=systemd_init`, check systemctl availability and access to the change state.
 
 ### Quick Fixes Checklist
 
@@ -303,7 +301,7 @@ ERROR: Certificate file not found: /var/lib/opnix/secrets/ssl/cert.pem
 
 ### Issue: Invalid Change State
 
-If OpNix reports `Invalid change state`, it could not load the configured `systemdIntegration.changeDetection.hashFile`. Invalid JSON, a missing or null `hashes` map, and incomplete entries are not treated as empty history. Secret files may already have been published before this error; check consumers separately.
+If OpNix reports `failure=invalid_change_state`, it could not load the configured `systemdIntegration.changeDetection.hashFile`. Invalid JSON, a missing or null `hashes` map, and incomplete entries are not treated as empty history. Secret files may already have been published before this error; check consumers separately.
 
 1. Pause scheduled refreshes and confirm the configured location (default `/var/lib/opnix/secret-hashes.json`). Keep the file private: it contains paths and digests. Do not paste its contents into logs or tickets.
 2. Check ownership and permissions. The service needs a readable state file and permission to create and rename files in its directory. For a symlink, check the target. Fix access errors rather than resetting history.

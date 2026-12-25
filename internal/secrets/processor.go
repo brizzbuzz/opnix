@@ -123,13 +123,26 @@ func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 		}
 		prepared.templates[i].content = []byte(content)
 	}
-	return p.publish(prepared)
+	result, err := p.publish(prepared)
+	if err != nil {
+		return nil, &PublicationError{Completed: result.ProcessedCount + len(result.Templates), cause: err}
+	}
+	return result, nil
 }
+
+// PublicationError records fully reconciled outputs before a publication failure.
+type PublicationError struct {
+	Completed int
+	cause     error
+}
+
+func (e *PublicationError) Error() string { return e.cause.Error() }
+func (e *PublicationError) Unwrap() error { return e.cause }
 
 func (p *Processor) publish(prepared *preparedOutputs) (*ProcessResult, error) {
 	result := &ProcessResult{SecretPaths: make(map[string]string, len(prepared.secrets))}
 	if err := os.MkdirAll(p.outputDir, 0755); err != nil {
-		return nil, errors.FileOperationError(
+		return result, errors.FileOperationError(
 			"Creating output directory",
 			p.outputDir,
 			"Failed to create output directory",
@@ -139,7 +152,7 @@ func (p *Processor) publish(prepared *preparedOutputs) (*ProcessResult, error) {
 
 	for _, output := range prepared.secrets {
 		if err := writeSecret(output); err != nil {
-			return nil, errors.WrapWithSuggestions(
+			return result, errors.WrapWithSuggestions(
 				err,
 				fmt.Sprintf("Processing %s", output.name),
 				"secret processing",
@@ -156,7 +169,7 @@ func (p *Processor) publish(prepared *preparedOutputs) (*ProcessResult, error) {
 	}
 	for _, output := range prepared.templates {
 		if err := writeOutput(output); err != nil {
-			return nil, fmt.Errorf("writing template %q: %w", output.name, err)
+			return result, fmt.Errorf("writing template %q: %w", output.name, err)
 		}
 		result.Templates = append(result.Templates, TemplateResult{Name: output.name, Path: output.path, Services: output.services})
 	}

@@ -2,9 +2,7 @@ package systemd
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
-	"os"
 	"slices"
 
 	"github.com/brizzbuzz/opnix/internal/config"
@@ -32,27 +30,47 @@ type observation struct {
 // ProcessOutputChanges dispatches planned service actions before acknowledging
 // any changed content. Acceptance is not proof that a service finished its job.
 func (m *Manager) ProcessOutputChanges(outputs []Output) error {
+	_, err := m.ApplyOutputChanges(outputs)
+	return err
+}
+
+// Outcome counts distinct service actions and failures without retaining identifiers.
+type Outcome struct {
+	Accepted, Pending, Recovery                                 int
+	ObservationErrors, StatusErrors, DispatchErrors, SaveErrors int
+}
+
+// ApplyOutputChanges returns partial progress even when strict dispatch stops early.
+func (m *Manager) ApplyOutputChanges(outputs []Output) (Outcome, error) {
+	var outcome Outcome
 	if !m.config.Enable {
-		return nil
+		return outcome, nil
 	}
-	plan, err := m.planChanges(outputs)
+	plan, err := m.planChanges(outputs, &outcome)
 	if err != nil {
-		return err
+		return outcome, err
 	}
-	dispatchErr := m.dispatch(plan)
+	dispatchErr := m.dispatch(plan, &outcome)
+	for _, unit := range plan.units {
+		if unit.accepted {
+			outcome.Accepted++
+		} else if unit.changed || unit.action.Start {
+			outcome.Pending++
+		}
+	}
 	// Even in strict mode, earlier independent dispatches may have succeeded.
 	if !m.dryRun && len(plan.pending) != 0 {
 		if err := m.hashStore.acknowledge(plan.pending); err != nil {
+			outcome.SaveErrors++
 			if dispatchErr == nil && !m.config.ErrorHandling.ContinueOnError {
-				return err
+				return outcome, err
 			}
-			fmt.Fprintf(os.Stderr, "WARNING: Failed to save hash store: %v\n", err)
 		}
 	}
-	return dispatchErr
+	return outcome, dispatchErr
 }
 
-func (m *Manager) planChanges(outputs []Output) (*changePlan, error) {
+func (m *Manager) planChanges(outputs []Output, outcome *Outcome) (*changePlan, error) {
 	plan := &changePlan{units: make(map[string]*plannedUnit)}
 	// Preserve restart precedence and break ties independently of input order.
 	declarations := make(config.ServiceDeclarations)
@@ -79,10 +97,10 @@ func (m *Manager) planChanges(outputs []Output) (*changePlan, error) {
 		if tracking {
 			hash, changed, err := m.hashStore.observe(output.Path)
 			if err != nil {
+				outcome.ObservationErrors++
 				if !m.config.ErrorHandling.ContinueOnError {
 					return nil, err
 				}
-				fmt.Fprintf(os.Stderr, "WARNING: Failed to check changes for %s: %v\n", output.Name, err)
 				continue
 			}
 			if !changed {
@@ -105,32 +123,34 @@ func (m *Manager) planChanges(outputs []Output) (*changePlan, error) {
 	return plan, nil
 }
 
-func (m *Manager) dispatch(plan *changePlan) error {
+func (m *Manager) dispatch(plan *changePlan, outcome *Outcome) error {
 	for _, name := range slices.Sorted(maps.Keys(plan.units)) {
 		unit := plan.units[name]
-		start, statusErr := m.shouldStartService(name, unit.changed && unit.action.StartOnChange)
+		status, statusErr := m.getServiceStatus(name)
 		if statusErr != nil {
+			outcome.StatusErrors++
 			if !m.config.ErrorHandling.ContinueOnError {
 				return statusErr
 			}
-			// Preserve best-effort dispatch for changed outputs. Without status
-			// we cannot know whether a recovery start was required.
-			fmt.Fprintf(os.Stderr, "WARNING: Failed to determine recovery state for %s: %v\n", name, statusErr)
+			// A best-effort action cannot acknowledge an unknown recovery state.
 		}
-		action := unit.action
-		if start {
-			action = ServiceAction{ServicePolicy: config.ServicePolicy{Name: name}, Start: true}
+		recovery := status.ActiveState == "failed" || (status.ActiveState == "inactive" && status.Result == "dependency")
+		if recovery || (unit.changed && unit.action.StartOnChange && status.ActiveState == "inactive") {
+			unit.action = ServiceAction{ServicePolicy: config.ServicePolicy{Name: name}, Start: true}
 		} else if !unit.changed {
 			continue
 		}
-		if err := m.executeServiceAction(action); err != nil {
+		if err := m.executeServiceAction(unit.action); err != nil {
+			outcome.DispatchErrors++
 			if !m.config.ErrorHandling.ContinueOnError {
 				return errors.ServiceError("Executing service action", name, "start/restart/reload", err)
 			}
-			fmt.Fprintf(os.Stderr, "WARNING: Service action failed for %s: %v\n", name, err)
 			continue
 		}
-		unit.accepted = statusErr == nil
+		unit.accepted = statusErr == nil && !m.dryRun
+		if recovery && unit.accepted {
+			outcome.Recovery++
+		}
 	}
 	return nil
 }
