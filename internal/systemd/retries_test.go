@@ -48,7 +48,7 @@ func TestNotificationRetries(t *testing.T) {
 					log := checkpointFile(t, dir, "actions", "")
 					cmd := exec.Command(executable, "-test.run=^TestNotificationRetries$")
 					cmd.Env = []string{
-						"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
+						"PATH=" + dir,
 						"OPNIX_TEST_RETRY_DIR=" + dir,
 						"OPNIX_TEST_POLICY=" + policy,
 						"OPNIX_TEST_ACTION=" + tc.name,
