@@ -1,395 +1,127 @@
-# Getting Started with OpNix
+# Getting started
 
-OpNix provides secure integration between 1Password and NixOS/nix-darwin/Home Manager for managing secrets during system builds and runtime. This guide will walk you through setting up OpNix on your system.
+Choose the [platform integration](README.md#capability-matrix) that owns the
+files. The examples use synthetic references. Replace them with references
+accessible to a least-privilege 1Password service account. Never commit the
+token or put it in Nix. Rotate test credentials after testing.
 
-## Overview
+## 1. Import one module
 
-OpNix retrieves secrets from 1Password using service accounts and deploys them securely to your NixOS, macOS (nix-darwin), or Home Manager configurations. It supports:
+Add `inputs.opnix.url = "github:brizzbuzz/opnix";` to your flake and include
+`opnix` in the arguments to `outputs`. In the existing host or home
+configuration, append **one** of these values to `modules`:
 
-- **NixOS**: System-wide secret management with systemd integration
-- **nix-darwin**: macOS system secret management with launchd integration  
-- **Home Manager**: User-specific secret management across platforms
+- NixOS: `opnix.nixosModules.default`
+- nix-darwin: `opnix.darwinModules.default`
+- Home Manager: `opnix.homeManagerModules.default`
 
-## Prerequisites
+Commit the reviewed lock file. An untagged input follows the development branch
+when updated. Check [migration notes](migration-guide.md) before updating.
 
-1. **1Password account** with a service account
-2. **NixOS**, **nix-darwin**, or **Home Manager** setup
-3. **Flakes enabled** (recommended but not required)
+## 2. Declare a file
 
-## Quick Start
-
-### Step 1: Add OpNix to Your Flake
+For NixOS or nix-darwin, put this in a module included by the system:
 
 ```nix
 {
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    opnix.url = "github:brizzbuzz/opnix";
-    # ... your other inputs
-  };
-
-  outputs = { self, nixpkgs, opnix, ... }: {
-    # NixOS configuration
-    nixosConfigurations.yourhostname = nixpkgs.lib.nixosSystem {
-      modules = [
-        opnix.nixosModules.default
-        ./configuration.nix
-      ];
-    };
-
-    # macOS (nix-darwin) configuration
-    darwinConfigurations.yourhostname = nix-darwin.lib.darwinSystem {
-      modules = [
-        opnix.darwinModules.default
-        ./configuration.nix
-      ];
-    };
-
-    # Home Manager configuration
-    homeConfigurations.yourusername = home-manager.lib.homeManagerConfiguration {
-      modules = [
-        opnix.homeManagerModules.default
-        ./home.nix
-      ];
+  services.onepassword-secrets = {
+    enable = true;
+    secrets.appToken = {
+      reference = "op://Example/Service/token";
+      path = "app/token";
+      mode = "0600";
     };
   };
 }
 ```
 
-### Step 2: Set Up 1Password Service Account
+This creates a root-only file under the system output directory. For an
+unprivileged consumer, configure the file's owner and group or use a credential
+facility such as [systemd LoadCredential](examples/README.md#start-a-reconciliation-oneshot-on-change).
+Do not grant access to the provider token merely to read one output.
+On macOS, check that the default group ID 600 is unused or set `groupId`.
 
-1. **Create a service account** in your 1Password account:
-   - Go to Developer Settings in your 1Password account
-   - Create a new service account
-   - Note the service account token
+For Home Manager, use a private user token instead:
 
-2. **Grant vault access** to the service account:
-   - Give the service account read access to vaults containing your secrets
-   - Test access using the 1Password CLI: `op item list --vault YourVault`
-
-### Step 3: Configure Your Secrets
-
-Choose your configuration method based on your setup:
-
-#### Option A: Declarative Configuration (Recommended)
-
-**NixOS/nix-darwin:**
 ```nix
-services.onepassword-secrets = {
-  enable = true;
-  tokenFile = "/etc/opnix-token";
-  
-  secrets = {
-    databasePassword = {
-      reference = "op://Homelab/Database/password";
-      owner = "postgres";
-      group = "postgres";
-      mode = "0600";
-    };
-    
-    sslCertificate = {
-      reference = "op://Homelab/SSL/certificate";
-      path = "/etc/ssl/certs/app.pem";
-      owner = "caddy";
-      mode = "0644";
-      services = ["caddy"]; # NixOS only; omit on nix-darwin
+{ config, ... }: {
+  programs.onepassword-secrets = {
+    enable = true;
+    tokenFile = "${config.home.homeDirectory}/.config/opnix/token";
+    secrets.appToken = {
+      reference = "op://Example/Service/token";
+      path = ".config/example/token";
     };
   };
-};
+}
 ```
 
-**Home Manager:**
-```nix
-programs.onepassword-secrets = {
-  enable = true;
-  tokenFile = "/etc/opnix-token";
-  
-  secrets = {
-    sshPrivateKey = {
-      reference = "op://Personal/SSH/id_ed25519";
-      kind = "file";
-      path = ".ssh/id_rsa";
-      mode = "0600";
-    };
-    
-    configApiKey = {
-      reference = "op://Work/API/key";
-      path = ".config/myapp/api-key";
-      mode = "0600";
-    };
-  };
-};
+For external JSON, use `configFiles = [ ./secrets.json ];` inside the chosen
+module instead of `secrets`. The same JSON works with the [standalone CLI](#standalone-cli).
+
+## 3. Install and configure the token
+
+Review and apply your normal generation. A first run without a token can skip
+retrieval; consumers may not be ready. If that is unsafe, provision the token
+first using the matching CLI. NixOS and Home Manager install it when enabled.
+On nix-darwin the module installs it for the listed `users`, who also gain token
+access. To avoid granting that access, use the package from the pinned checkout:
+`nix build .#default`, then use `./result/bin/opnix`.
+
+Choose the command matching your configuration:
+
+```sh
+# System token (NixOS or nix-darwin)
+sudo opnix token set
+
+# Private user token (Home Manager example or development shell; no sudo)
+opnix token set --path "$HOME/.config/opnix/token"
 ```
 
-#### Option B: JSON Configuration Files
+Use a private terminal: the command reads one line and does not mask terminal
+input. It replaces a regular file with mode `0600`. System wrappers set
+`root:onepassword-secrets` and `0640` when using that file. A nonempty
+`OP_SERVICE_ACCOUNT_TOKEN` in the **retrieval process** takes precedence.
+Your interactive shell's environment need not reach a system service.
 
-Create a secrets configuration file:
+## 4. Refresh and verify
+
+After restoring a token, explicitly run the appropriate retrieval step. A
+rebuild alone may not rerun an unchanged service.
+
+- **NixOS:** `sudo systemctl restart opnix-secrets.service`. Check the latest
+  journal entries and `sudo test -s /var/lib/opnix/secrets/app/token`.
+- **nix-darwin:** for an already loaded job, use
+  `sudo launchctl kickstart system/org.nixos.opnix-secrets`. Check
+  `/var/log/opnix-secrets.log` and `sudo test -s /usr/local/var/opnix/secrets/app/token`.
+- **Home Manager:** rerun your normal activation, for example
+  `home-manager switch --flake .`. Check `test -s "$HOME/.config/example/token"`.
+
+These checks assume a nonempty token. They establish presence, not freshness.
+Check for [complete, partial, failed or skipped retrieval](troubleshooting.md)
+and verify the application independently. Do not print file contents.
+
+## Standalone CLI
+
+Save this as `secrets.json` in a trusted directory:
 
 ```json
 {
   "secrets": [
-    {
-      "path": "databasePassword",
-      "reference": "op://Homelab/Database/password"
-    },
-    {
-      "path": "sslCertificate", 
-      "reference": "op://Homelab/SSL/certificate"
-    }
+    {"name": "appToken", "path": "app/token", "reference": "op://Example/Service/token", "mode": "0600"}
   ]
 }
 ```
 
-Then reference it in your configuration:
+With a user token, run the following outside the source tree. Keep outputs and
+status private and separate. Only the first command contacts the provider.
 
-```nix
-services.onepassword-secrets = {
-  enable = true;
-  tokenFile = "/etc/opnix-token";
-  configFiles = [ ./secrets.json ];
-};
+```sh
+opnix secret --config secrets.json --token-file "$HOME/.config/opnix/token" \
+  --output "$HOME/.local/share/example" --status-dir "$HOME/.local/state/opnix/example"
+opnix status --status-dir "$HOME/.local/state/opnix/example" --format json --max-age 24h
 ```
 
-### Step 4 (Optional): Inject Secrets into Development Shells
-
-OpNix can hydrate environment variables when you enter a `nix develop` shell. Embed the configuration directly in `flake.nix`—no extra files required:
-
-```nix
-let
-  opnixEnvConfig = {
-    vars = [
-      { name = "API_TOKEN"; reference = "op://Homelab/API/token"; }
-      { name = "OPTIONAL_SECRET"; reference = "op://Homelab/Legacy/secret"; optional = true; }
-    ];
-  };
-in {
-  devShells.default = import ./nix/devshell.nix ({
-    inherit pkgs buildOpnix opnixEnvConfig;
-  });
-}
-```
-
-When you run `nix develop`, OpNix will:
-
-- read `OP_SERVICE_ACCOUNT_TOKEN` or `OPNIX_ENV_TOKEN_FILE`
-- resolve secrets defined in the embedded configuration
-- export them into the shell (`export API_TOKEN='...'`)
-
-> **Tip:** If you rely on a token file, export `OPNIX_ENV_TOKEN_FILE=/path/to/token` before launching the devshell (or place it in your shell profile/`direnv`).
-> The devshell defaults this to `$HOME/.config/opnix/token`, so creating that file once keeps things seamless.
-> The configuration defined in Nix is passed straight to `opnix env`; no temporary files or manual exports needed.
-
-Set `OPNIX_ENV_DISABLE=1` to skip resolution (useful for offline or CI runs).
-
-### Step 5: Set Up the Service Account Token
-
-**Install OpNix** first (it will be available after rebuilding):
-
-```bash
-# Rebuild your system to get the opnix binary
-sudo nixos-rebuild switch --flake .
-# or for nix-darwin:
-darwin-rebuild switch --flake .
-# or for Home Manager:
-home-manager switch --flake .
-```
-
-> **Note:** On NixOS, enabling `services.onepassword-secrets.enable = true` now adds
-> `opnix` to `environment.systemPackages` automatically, so the rebuild above is the
-> only install step required. If you previously added `opnix` via a manual overlay
-> or your own `environment.systemPackages` entry, that entry is now redundant and can
-> be removed.
-
-**Set the token** using the OpNix CLI:
-
-```bash
-# Set token interactively (recommended)
-sudo opnix token set
-
-# For devshells, run as your own user, without sudo
-opnix token set --path ~/.config/opnix/token
-# Make the devshell discover it automatically
-echo 'export OPNIX_ENV_TOKEN_FILE=$HOME/.config/opnix/token' >> ~/.config/opnix/env.sh
-echo 'source ~/.config/opnix/env.sh' >> ~/.bash_profile   # adjust for your shell
-```
-
-The command reads one line from standard input. To override the destination, pass `--path FILE` once after `set`. Use a regular file, not a symlink. Each replacement belongs to the user running the command and starts with private permissions (`0600`). NixOS and nix-darwin set the system token to `root:onepassword-secrets` and `0640` when their retrieval scripts run.
-
-### Step 6: Deploy Your Configuration
-
-**Rebuild your system:**
-
-```bash
-# NixOS
-sudo nixos-rebuild switch --flake .
-
-# nix-darwin
-darwin-rebuild switch --flake .
-
-# Home Manager
-home-manager switch --flake .
-```
-
-**Verify secrets are deployed:**
-
-```bash
-# Check system secrets (NixOS/nix-darwin)
-ls -la /var/lib/opnix/secrets/  # Linux
-ls -la /usr/local/var/opnix/secrets/  # macOS
-
-# Check Home Manager secrets
-ls -la ~/.ssh/
-ls -la ~/.config/myapp/
-```
-
-When changing a 1Password reference, keep the old field available until the
-new generation has been verified and older generations that use the old field
-are no longer expected to be used for rollback. NixOS generations retain the
-reference, not the secret value, so an older generation cannot resolve a field
-that has already been deleted. See
-[Secret Reference Migrations and Rollback Safety](./migration-guide.md#secret-reference-migrations-and-rollback-safety).
-
-## Platform-Specific Notes
-
-### NixOS
-
-- Uses **systemd services** for reliable secret management
-- Secrets stored in `/var/lib/opnix/secrets/` by default
-- Supports service integration and restart on secret changes
-- Missing tokens won't break system boot (graceful degradation)
-
-### macOS (nix-darwin)
-
-- [launchd runs retrieval](configuration-reference.md#nix-darwin-retrieval), not consumer restarts. Configure consumers to reread changed files separately.
-- Secrets stored in `/usr/local/var/opnix/secrets/` by default
-- Requires explicit group ID configuration (`groupId` option)
-- Users must be added to the `onepassword-secrets` group
-
-### Home Manager
-
-- Supports Linux (x86-64 and ARM64) and Apple silicon macOS.
-- Relative secret paths resolve under the home directory; absolute paths are also supported
-- Runs during Home Manager activation
-- Can access system tokens or use separate token files
-
-## Common Patterns
-
-### Web Server SSL Certificates
-
-```nix
-services.onepassword-secrets.secrets = {
-  sslCert = {
-    reference = "op://Homelab/SSL/certificate";
-    path = "/etc/ssl/certs/app.pem";
-    owner = "caddy";
-    group = "caddy";
-    mode = "0644";
-    services = ["caddy"];
-  };
-  
-  sslKey = {
-    reference = "op://Homelab/SSL/private-key";
-    path = "/etc/ssl/private/app.key";
-    owner = "caddy";
-    group = "caddy";
-    mode = "0600";
-    services = ["caddy"];
-  };
-};
-```
-
-### Consumers That Require Inline Credentials
-
-Nix-generated files such as `services.postgresql.initialScript` are written to
-the Nix store. Shell expressions like `$(cat /path/to/secret)` are not expanded
-inside those files and must not be used to embed OpNix values during evaluation.
-
-Prefer application options that accept a credential file. If an application
-requires an inline value, generate or update its configuration outside the Nix
-store during service startup or activation, after OpNix has materialized the
-secret. Keep the generated file permissions restrictive and do not log its
-contents.
-
-### API Keys for Services
-
-```nix
-services.onepassword-secrets.secrets = {
-  grafanaSecretKey = {
-    reference = "op://Homelab/Grafana/secret-key";
-    owner = "grafana";
-    group = "grafana";
-    services = ["grafana"];
-  };
-};
-
-services.grafana = {
-  enable = true;
-  settings.security.secret_key = "$__file{${config.services.onepassword-secrets.secretPaths.grafanaSecretKey}}";
-};
-```
-
-## Troubleshooting
-
-### Token Issues
-
-**Token file not found:**
-```
-WARNING: Refresh skipped: token file missing; output availability unknown
-INFO: Run 'opnix token set' to configure the token
-```
-
-**Solution:** Run `sudo opnix token set` to configure the token.
-
-**Authentication failed:**
-```
-ERROR: Authentication failed
-INFO: Token may be expired or invalid
-```
-
-**Solution:** 
-1. Verify the token in 1Password
-2. Regenerate the service account token if needed
-3. Run `sudo opnix token set` with the new token
-
-### Permission Issues
-
-**Cannot write secret file:**
-```
-ERROR: Cannot write secret file
-Secret: sslCert
-Target: /etc/ssl/certs/app.pem
-Issue: Permission denied
-```
-
-**Solution:**
-1. Create the target directory: `sudo mkdir -p /etc/ssl/certs`
-2. Check parent directory permissions: `ls -la /etc/ssl/`
-3. Ensure OpNix service has write access
-
-### Secret Reference Issues
-
-**Secret not found:**
-```
-ERROR: 1Password reference not found
-Secret: apiKey
-Reference: op://Vault/Missing-Item/field
-Issue: Item 'Missing-Item' not found in vault 'Vault'
-```
-
-**Solution:**
-1. Verify the secret exists in 1Password
-2. Test the reference with 1Password CLI: `op item get "Missing-Item" --vault "Vault"`
-3. Check service account vault access permissions
-
-## Next Steps
-
-- Read the [Configuration Reference](./configuration-reference.md) for detailed option documentation
-- Check out [Examples](./examples/) for more complex configurations  
-- See [Best Practices](./best-practices.md) for security recommendations
-- Review [Migration Guide](./migration-guide.md) if upgrading from V0
-
-## Getting Help
-
-- **GitHub Issues**: [Report bugs and request features](https://github.com/brizzbuzz/opnix/issues)
-- **Documentation**: Check the full documentation in the `docs/` directory
-- **1Password CLI**: Use `op --help` for 1Password CLI documentation
+For environment variables instead of files, see the [devshell example](examples/devshell-env.md).
+For database passwords, use a [runtime file consumer](examples/postgresql.md);
+Nix evaluation cannot read the deployed value.

@@ -2,22 +2,15 @@
 
 This directory contains real-world configuration examples for common OpNix use cases across different platforms and scenarios.
 
-## Table of Contents
-
-### Basic Examples
 ### Available Examples
 - [Basic Home Manager Setup](./basic-home-manager.md) - User-level secret management
 - [Caddy Web Server](./caddy-ssl.md) - SSL certificates and reverse proxy configuration  
-- [PostgreSQL](./postgresql.md) - Database credentials and SSL certificates
+- [PostgreSQL](./postgresql.md) - Runtime password file for a PostgreSQL client
 - [Development Shell Environment Variables](./devshell-env.md) - Export 1Password secrets into devshells
 
-### More Examples Coming Soon
-We're working on expanding our example collection. Check back for more examples covering:
-- Basic NixOS and nix-darwin setups
-- Additional web services (Nginx, Traefik)
-- Database configurations (MySQL, Redis)
-- Application services (Grafana, Nextcloud)
-- Advanced patterns and multi-environment setups
+See [Getting started](../getting-started.md) for minimal NixOS, nix-darwin,
+Home Manager and standalone JSON examples. Snippets below are fragments of
+existing modules. Use only synthetic fixtures in tests.
 
 ## Quick Reference
 
@@ -183,27 +176,21 @@ programs.onepassword-secrets.secrets = {
 }
 ```
 
-#### Multi-Service JSON Configuration
+#### Multiple destinations in one JSON configuration
+
 ```json
 {
   "secrets": [
-    {
-      "path": "caddy/ssl-cert",
-      "reference": "op://Homelab/SSL/certificate",
-      "owner": "caddy",
-      "group": "caddy",
-      "mode": "0644"
-    },
-    {
-      "path": "postgres/password",
-      "reference": "op://Homelab/Database/password",
-      "owner": "postgres",
-      "group": "postgres",
-      "mode": "0600"
-    }
+    {"path": "web/certificate", "reference": "op://Example/Site/chain", "mode": "0644"},
+    {"path": "database/password", "reference": "op://Example/Database/password", "mode": "0600"}
   ]
 }
 ```
+
+Only use a public mode for public data such as a certificate, never a private
+key. For different consumer accounts add an existing `owner` and `group` to
+each entry, or let systemd supply the file as a credential. A path alone
+does not configure the application or subscribe it to updates.
 
 ## Getting Started
 
