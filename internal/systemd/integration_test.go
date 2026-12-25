@@ -188,169 +188,38 @@ func TestHashStoreDetectsBinaryChanges(t *testing.T) {
 	}
 }
 
-func TestExtractServiceActions(t *testing.T) {
-	cfg := mockSystemdIntegration(t)
-	manager := &Manager{config: cfg}
-
-	tests := []struct {
+func TestSharedServicePolicy(t *testing.T) {
+	t.Setenv("FAKE_FAILURE", "")
+	reload := map[string]any{"app": map[string]any{"restart": false}}
+	restart := []string{"app", "app"}
+	signal := map[string]any{"app": map[string]any{"signal": "SIGHUP"}}
+	for _, tc := range []struct {
 		name          string
-		secret        config.Secret
-		expectedCount int
-		expectedNames []string
-		expectError   bool
+		first, second any
+		want          string
 	}{
-		{
-			name: "simple service list",
-			secret: config.Secret{
-				Path:      "test/secret",
-				Reference: "op://vault/item/field",
-				Services:  []interface{}{"caddy", "nginx"},
-			},
-			expectedCount: 2,
-			expectedNames: []string{"caddy", "nginx"},
-			expectError:   false,
-		},
-		{
-			name: "advanced service config",
-			secret: config.Secret{
-				Path:      "test/secret",
-				Reference: "op://vault/item/field",
-				Services: map[string]interface{}{
-					"postgresql": map[string]interface{}{
-						"restart": true,
-						"after":   []interface{}{"opnix-secrets.service"},
-					},
-					"backup-service": map[string]interface{}{
-						"restart": false,
-						"signal":  "SIGHUP",
-					},
-				},
-			},
-			expectedCount: 2,
-			expectedNames: []string{"postgresql", "backup-service"},
-			expectError:   false,
-		},
-		{
-			name: "no services",
-			secret: config.Secret{
-				Path:      "test/secret",
-				Reference: "op://vault/item/field",
-				Services:  nil,
-			},
-			expectedCount: 0,
-			expectedNames: []string{},
-			expectError:   false,
-		},
-		{
-			name: "invalid services type",
-			secret: config.Secret{
-				Path:      "test/secret",
-				Reference: "op://vault/item/field",
-				Services:  "invalid-type",
-			},
-			expectedCount: 0,
-			expectedNames: []string{},
-			expectError:   true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			actions, err := manager.ExtractServiceActions(tt.secret, "test-secret")
-
-			if tt.expectError {
-				if err == nil {
-					t.Error("Expected error but got none")
+		{"restart wins", reload, restart, "--no-block try-restart app\n"},
+		{"reload", reload, reload, "--no-block reload app\n"},
+		{"signal wins over default", signal, signal, "kill\n--kill-whom=main\n--signal=SIGHUP\n--\napp\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, pair := range [][2]any{{tc.first, tc.second}, {tc.second, tc.first}} {
+				dir := t.TempDir()
+				m := checkpointManager(t, dir, false)
+				checkpointFile(t, dir, "app.status", "ActiveState=active\n")
+				err := m.ProcessOutputChanges([]Output{
+					{Name: "secret", Path: checkpointFile(t, dir, "a", "fixture"), Services: pair[0]},
+					{Name: "template", Path: checkpointFile(t, dir, "b", "fixture"), Services: pair[1]},
+				})
+				if err != nil {
+					t.Fatal(err)
 				}
-				return
-			}
-
-			if err != nil {
-				t.Fatalf("Unexpected error: %v", err)
-			}
-
-			if len(actions) != tt.expectedCount {
-				t.Errorf("Expected %d actions, got %d", tt.expectedCount, len(actions))
-			}
-
-			// Check that all expected service names are present
-			actionNames := make(map[string]bool)
-			for _, action := range actions {
-				actionNames[action.Name] = true
-			}
-
-			for _, expectedName := range tt.expectedNames {
-				if !actionNames[expectedName] {
-					t.Errorf("Expected service %s not found in actions", expectedName)
+				got, err := os.ReadFile(filepath.Join(dir, "actions"))
+				if err != nil || string(got) != tc.want {
+					t.Fatalf("dispatch = %q, %v; want %q", got, err, tc.want)
 				}
 			}
 		})
-	}
-}
-
-func TestServiceActionConfiguration(t *testing.T) {
-	cfg := mockSystemdIntegration(t)
-	manager := &Manager{config: cfg}
-
-	secret := config.Secret{
-		Path:      "test/secret",
-		Reference: "op://vault/item/field",
-		Services: map[string]interface{}{
-			"postgresql": map[string]interface{}{
-				"restart": true,
-				"after":   []interface{}{"opnix-secrets.service", "network.target"},
-			},
-			"backup-service": map[string]interface{}{
-				"restart": false,
-				"signal":  "SIGHUP",
-			},
-		},
-	}
-
-	actions, err := manager.ExtractServiceActions(secret, "test-secret")
-	if err != nil {
-		t.Fatalf("Failed to extract service actions: %v", err)
-	}
-
-	if len(actions) != 2 {
-		t.Fatalf("Expected 2 actions, got %d", len(actions))
-	}
-
-	// Find postgresql action
-	var pgAction *ServiceAction
-	var backupAction *ServiceAction
-
-	for i := range actions {
-		switch actions[i].Name {
-		case "postgresql":
-			pgAction = &actions[i]
-		case "backup-service":
-			backupAction = &actions[i]
-		}
-	}
-
-	if pgAction == nil {
-		t.Fatal("postgresql action not found")
-	}
-
-	if !pgAction.Restart {
-		t.Error("Expected postgresql to have restart=true")
-	}
-
-	if len(pgAction.After) != 2 {
-		t.Errorf("Expected postgresql to have 2 dependencies, got %d", len(pgAction.After))
-	}
-
-	if backupAction == nil {
-		t.Fatal("backup-service action not found")
-	}
-
-	if backupAction.Restart {
-		t.Error("Expected backup-service to have restart=false")
-	}
-
-	if backupAction.Signal != "SIGHUP" {
-		t.Errorf("Expected backup-service signal=SIGHUP, got %s", backupAction.Signal)
 	}
 }
 
@@ -365,10 +234,7 @@ func TestManagerDryRun(t *testing.T) {
 	// Enable dry run
 	manager.SetDryRun(true)
 
-	action := ServiceAction{
-		Name:    "test-service",
-		Restart: true,
-	}
+	action := ServiceAction{ServicePolicy: config.ServicePolicy{Name: "test-service", Restart: true}}
 
 	// Should not fail in dry run mode even if service doesn't exist
 	err = manager.executeServiceAction(action)
@@ -701,7 +567,7 @@ func TestSignalServiceAction(t *testing.T) {
 				t.Fatal(err)
 			}
 			m := &Manager{config: cfg, systemctl: writeFakeSystemctl(t, dir)}
-			action := ServiceAction{Name: "app.service", Signal: tc.signal, Restart: true}
+			action := ServiceAction{ServicePolicy: config.ServicePolicy{Name: "app.service", Signal: tc.signal, Restart: true}}
 			synctest.Test(t, func(t *testing.T) {
 				if err := m.executeServiceAction(action); (err != nil) != tc.wantErr {
 					t.Errorf("dispatch error = %v, want error = %t", err, tc.wantErr)

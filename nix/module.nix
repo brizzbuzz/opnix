@@ -6,6 +6,38 @@
 }: let
   cfg = config.services.onepassword-secrets;
 
+  servicesOption = output:
+    lib.mkOption {
+      type =
+        lib.types.either
+        (lib.types.listOf lib.types.str)
+        (lib.types.attrsOf (lib.types.submodule {
+          options = {
+            restart = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = "Whether to restart the service when this output changes";
+            };
+
+            signal = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "Custom signal to send instead of restart (e.g., SIGHUP for reload)";
+              example = "SIGHUP";
+            };
+
+            after = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = ["opnix-secrets.service"];
+              description = "Additional systemd dependencies for this service";
+            };
+          };
+        }));
+      default = [];
+      description = "Services to manage when this ${output} changes, as a list of names or an attribute set of service options.";
+      example = ["caddy" "postgresql"];
+    };
+
   # Validate that secret keys use proper Nix variable naming (camelCase)
   # Valid: databasePassword, sslCert, myApiKey
   # Invalid: "database/password", "ssl-cert", "my_api_key"
@@ -132,42 +164,7 @@ in {
             example = "0644";
           };
 
-          services = lib.mkOption {
-            type =
-              lib.types.either
-              (lib.types.listOf lib.types.str)
-              (lib.types.attrsOf (lib.types.submodule {
-                options = {
-                  restart = lib.mkOption {
-                    type = lib.types.bool;
-                    default = true;
-                    description = "Whether to restart the service when this secret changes";
-                  };
-
-                  signal = lib.mkOption {
-                    type = lib.types.nullOr lib.types.str;
-                    default = null;
-                    description = "Custom signal to send instead of restart (e.g., SIGHUP for reload)";
-                    example = "SIGHUP";
-                  };
-
-                  after = lib.mkOption {
-                    type = lib.types.listOf lib.types.str;
-                    default = ["opnix-secrets.service"];
-                    description = "Additional systemd dependencies for this service";
-                  };
-                };
-              }));
-            default = [];
-            description = ''
-              Services to manage when this secret changes.
-              Can be a simple list of service names or an attribute set with advanced options.
-            '';
-            example = [
-              "caddy"
-              "postgresql"
-            ];
-          };
+          services = servicesOption "secret";
         };
       });
       default = {};
@@ -346,35 +343,7 @@ in {
             default = "0600";
           };
 
-          services = lib.mkOption {
-            type =
-              lib.types.either
-              (lib.types.listOf lib.types.str)
-              (lib.types.attrsOf (lib.types.submodule {
-                options = {
-                  restart = lib.mkOption {
-                    type = lib.types.bool;
-                    default = true;
-                    description = "Whether to restart the service when this secret changes";
-                  };
-
-                  signal = lib.mkOption {
-                    type = lib.types.nullOr lib.types.str;
-                    default = null;
-                    description = "Custom signal to send instead of restart (e.g., SIGHUP for reload)";
-                    example = "SIGHUP";
-                  };
-
-                  after = lib.mkOption {
-                    type = lib.types.listOf lib.types.str;
-                    default = ["opnix-secrets.service"];
-                    description = "Additional systemd dependencies for this service";
-                  };
-                };
-              }));
-            default = [];
-            description = "Services to manage when this template changes";
-          };
+          services = servicesOption "template";
         };
       });
       default = {};

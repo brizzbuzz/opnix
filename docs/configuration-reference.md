@@ -237,6 +237,14 @@ services = ["com.example.myservice"];
 
 ### Service Options
 
+The same rules apply to secrets and templates. List entries use `systemdIntegration.restartOnChange` (restart when true, reload when false). In advanced declarations NixOS supplies `restart = true` by default. In standalone JSON, an omitted or null `restart` inherits `restartOnChange`, a null `signal` means no signal, and a null `after` uses the default ordering list. A null unit entry uses the defaults.
+
+- Within one declaration, a signal overrides `restart`, even when NixOS supplies `true`.
+- When several changed outputs name the same unit, OpNix sends one request. Restart takes precedence over reload. Repeating the same signal is fine.
+- Across the entire configuration, different signals for one unit, or a signal mixed with restart or reload, are errors. This includes references with and without the `.service` suffix.
+
+**Migration:** OpNix now rejects malformed entries, unknown service options and conflicting actions before retrieving or writing secrets, even with `continueOnError`. If a service needs a signal, use the same signal on every declaration instead of mixing it with a simple list entry.
+
 When using advanced service configuration (NixOS only), each service supports:
 
 #### `restart`

@@ -234,10 +234,14 @@ in {
           system.stateVersion = "26.05";
           services.onepassword-secrets = {
             enable = true;
-            secrets.testSecret.reference = "op://Example/Service/password";
+            secrets.testSecret = {
+              reference = "op://Example/Service/password";
+              services.example = {};
+            };
             secrets.testFile = {
               reference = "op://Example/Document/archive.bin";
               kind = "file";
+              services = ["example"];
             };
             templates.appConfig = {
               path = "app.conf";
@@ -282,7 +286,9 @@ in {
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "testSecret"}>' '
           any(.secrets[]; .name == "testSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
-          any(.secrets[]; .name == "testFile" and .kind == "file") and
+          any(.secrets[]; .name == "testFile" and .kind == "file" and .services == ["example"]) and
+          ([.secrets[], .templates[]] | map(select(.name == "testSecret" or .name == "appConfig") | .services.example) |
+            all(. == {"restart":true,"signal":null,"after":["opnix-secrets.service"]})) and
           any(.templates[]; .name == "appConfig" and .path == "/var/lib/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services.example.restart == true)
         ' "$config_file" >/dev/null
         touch $out

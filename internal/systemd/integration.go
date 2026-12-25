@@ -19,11 +19,8 @@ import (
 
 // ServiceAction defines how to handle a service when secrets change
 type ServiceAction struct {
-	Name    string
-	Start   bool
-	Restart bool
-	Signal  string
-	After   []string
+	config.ServicePolicy
+	Start bool
 }
 
 // Output identifies a processed file and the services associated with it.
@@ -251,69 +248,6 @@ func (hs *HashStore) observe(path string) (SecretHash, bool, error) {
 		return SecretHash{}, false, errors.FileOperationError("Getting file info", path, "Failed to get file information", err)
 	}
 	return SecretHash{Path: path, Hash: digest, LastModified: info.ModTime()}, true, nil
-}
-
-// ExtractServiceActions extracts service actions from secret configuration
-func (m *Manager) ExtractServiceActions(secret config.Secret, secretName string) ([]ServiceAction, error) {
-	if secret.Services == nil {
-		return nil, nil
-	}
-
-	var actions []ServiceAction
-
-	switch services := secret.Services.(type) {
-	case []interface{}:
-		// Simple list of service names
-		for _, svc := range services {
-			if serviceName, ok := svc.(string); ok {
-				actions = append(actions, ServiceAction{
-					Name:    serviceName,
-					Restart: m.config.RestartOnChange,
-					After:   []string{"opnix-secrets.service"},
-				})
-			}
-		}
-
-	case map[string]interface{}:
-		// Advanced service configuration
-		for serviceName, svcConfig := range services {
-			action := ServiceAction{
-				Name:    serviceName,
-				Restart: m.config.RestartOnChange,
-				After:   []string{"opnix-secrets.service"},
-			}
-
-			// Parse service configuration
-			if configMap, ok := svcConfig.(map[string]interface{}); ok {
-				if restart, ok := configMap["restart"].(bool); ok {
-					action.Restart = restart
-				}
-				if signal, ok := configMap["signal"].(string); ok {
-					action.Signal = signal
-				}
-				if after, ok := configMap["after"].([]interface{}); ok {
-					var afterServices []string
-					for _, a := range after {
-						if afterService, ok := a.(string); ok {
-							afterServices = append(afterServices, afterService)
-						}
-					}
-					action.After = afterServices
-				}
-			}
-
-			actions = append(actions, action)
-		}
-
-	default:
-		return nil, errors.ConfigError(
-			fmt.Sprintf("Parsing services for secret %s", secretName),
-			"Services field must be an array of strings or object with service configurations",
-			nil,
-		)
-	}
-
-	return actions, nil
 }
 
 // ProcessSecretChanges processes secrets and determines which services need restart
