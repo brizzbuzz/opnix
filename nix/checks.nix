@@ -5,6 +5,9 @@
   buildOpnix,
 }:
 {
+  refresh = import ./checks/refresh.nix {inherit pkgs;};
+  polling = import ./checks/polling.nix {inherit pkgs;};
+
   # Run tests
   go-tests = pkgs.buildGoModule {
     pname = "opnix-go-tests";
@@ -185,7 +188,6 @@ in {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = hmConfig.home.activation.retrieveOpnixSecrets;
       } ''
-        source ${./check-refresh.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-hm-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
           any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
@@ -216,7 +218,6 @@ in {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = darwinConfig.launchd.daemons.opnix-secrets.script;
       } ''
-        source ${./check-refresh.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
           any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
@@ -255,7 +256,6 @@ in {
               services.shared.after = ["common.target" "a.service" "a.service"];
               services.emptyOrder.after = [];
             };
-            configFiles = nixpkgs.lib.optional (polling.enable or false) (pkgs.writeText "poll-fixture.json" "{}");
             systemdIntegration.services = ["globalOnly" "shared"];
             systemdIntegration.polling = polling;
           };
@@ -297,11 +297,7 @@ in {
       pkgs.runCommand "opnix-module-evaluation" {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = defaultPollingConfig.systemd.services.opnix-secrets.script;
-        pollScript = enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
-        watcherScript = enabledPollingConfig.systemd.services.opnix-secrets-restart.script;
       } ''
-        source ${./check-refresh.sh}
-        source ${./check-polling.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "testSecret"}>' '
           any(.secrets[]; .name == "testSecret" and .kind == "field" and .reference == "op://Example/Service/password") and

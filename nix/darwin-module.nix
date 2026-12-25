@@ -355,26 +355,15 @@ in {
 
       # Create launchd service for macOS
       launchd.daemons.opnix-secrets = {
-        script = ''
-          # Ensure output directory exists with correct permissions
-          mkdir -p ${cfg.outputDir}
-          chmod 750 ${cfg.outputDir}
-
-          ${import ./token-check.nix {
+        script =
+          (import ./refresh-scripts.nix {
             inherit lib;
-            inherit (cfg) tokenFile;
+            inherit (cfg) tokenFile outputDir;
+            configFiles = allConfigFiles;
+            outputMode = "750";
             group = opnixGroup;
-          }}
-
-          # Run the secrets retrieval tool for each config file
-          ${lib.concatMapStringsSep "\n" (configFile: ''
-              ${pkgsWithOverlay.opnix}/bin/opnix secret \
-                --token-file ${lib.escapeShellArg cfg.tokenFile} \
-                --config ${configFile} \
-                --output ${cfg.outputDir}
-            '')
-            allConfigFiles}
-        '';
+            opnix = "${pkgsWithOverlay.opnix}/bin/opnix";
+          }).refresh;
         serviceConfig = {
           Label = "org.nixos.opnix-secrets";
           RunAtLoad = true;

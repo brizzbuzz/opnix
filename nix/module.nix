@@ -458,53 +458,17 @@ in {
         ++ (lib.optional hasDeclarativeSecrets declarativeConfigFile)
       );
 
-      retrieve = configFile: ''
-        ${pkgsWithOverlay.opnix}/bin/opnix secret \
-          --token-file ${lib.escapeShellArg cfg.tokenFile} \
-          --config ${lib.escapeShellArg configFile} \
-          --output ${lib.escapeShellArg cfg.outputDir}'';
-
-      processSecretsScript = ''
-        # Ensure output directory exists with correct permissions
-        mkdir -p ${cfg.outputDir}
-        chmod 751 ${cfg.outputDir}
-
-        ${import ./token-check.nix {
-          inherit lib;
-          inherit (cfg) tokenFile;
-          group = opnixGroup;
-        }}
-
-        ${lib.concatMapStringsSep "\n" retrieve allConfigFiles}
-      '';
-
-      pollSecretsScript = ''
-        # Stop on the first error so the EXIT trap sees the failing status.
-        set -e
-        ${lib.optionalString cfg.systemdIntegration.changeDetection.enable ''
-          watcher_was_active=false
-          if ${pkgs.systemd}/bin/systemctl is-active --quiet opnix-secrets-watcher.path; then
-            ${pkgs.systemd}/bin/systemctl stop opnix-secrets-watcher.path
-            watcher_was_active=true
-          fi
-
-          restore_watcher() {
-            poll_status=$?
-            if [ "$watcher_was_active" = true ]; then
-              if ! ${pkgs.systemd}/bin/systemctl start opnix-secrets-watcher.path; then
-                echo "ERROR: Failed to restore opnix-secrets-watcher.path" >&2
-                if [ "$poll_status" -eq 0 ]; then
-                  poll_status=1
-                fi
-              fi
-            fi
-            exit "$poll_status"
-          }
-          trap restore_watcher EXIT
-        ''}
-
-        ${processSecretsScript}
-      '';
+      scripts = import ./refresh-scripts.nix {
+        inherit lib;
+        inherit (cfg) tokenFile outputDir;
+        configFiles = allConfigFiles;
+        group = opnixGroup;
+        opnix = "${pkgsWithOverlay.opnix}/bin/opnix";
+        systemctl =
+          if cfg.systemdIntegration.changeDetection.enable
+          then "${pkgs.systemd}/bin/systemctl"
+          else null;
+      };
     in
       lib.mkMerge [
         # Validation assertions
@@ -572,7 +536,7 @@ in {
               Group = opnixGroup;
             };
 
-            script = processSecretsScript;
+            script = scripts.refresh;
           };
         }
 
@@ -606,18 +570,7 @@ in {
                   User = "root";
                 };
 
-                script = ''
-                  # Keep processing independent configs, but report the first failure.
-                  first_failure=0
-                  ${lib.concatMapStringsSep "\n" (configFile: ''
-                      ${retrieve configFile} || {
-                        result=$?
-                        if [ "$first_failure" -eq 0 ]; then first_failure=$result; fi
-                      }
-                    '')
-                    allConfigFiles}
-                  exit "$first_failure"
-                '';
+                script = scripts.watcher;
               };
             };
 
@@ -631,7 +584,7 @@ in {
                   User = "root";
                   Group = opnixGroup;
                 };
-                script = pollSecretsScript;
+                script = scripts.poll;
               };
             };
           in
