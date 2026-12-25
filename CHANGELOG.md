@@ -2,11 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [0.13.0] - 2026-12-25
 
-These changes are on the development branch, not in v0.12.0. No next
-version or release date has been assigned. Read the
-[upgrade guide](docs/migration-guide.md) before updating.
+Read the [upgrade guide](docs/migration-guide.md) before updating from v0.12.0.
 
 ### Compatibility and security
 

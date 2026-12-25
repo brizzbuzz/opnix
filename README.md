@@ -2,8 +2,9 @@
 
 Secure 1Password secrets integration for NixOS, nix-darwin, and Home Manager.
 
-This branch includes [unreleased changes](CHANGELOG.md#unreleased) since
-[v0.12.0](https://github.com/brizzbuzz/opnix/releases/tag/v0.12.0).
+Upgrading to [v0.13.0](CHANGELOG.md)? Review the
+[migration guide](docs/migration-guide.md) before updating your lock file.
+
 OpNix retrieves fields and binary files and renders templates **at runtime**.
 The Nix store holds configuration and references, not the resolved values.
 

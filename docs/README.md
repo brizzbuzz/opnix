@@ -4,11 +4,10 @@ OpNix resolves 1Password references **at runtime**. Nix can expose a path or
 placeholder, not the secret value. Never put credentials in Nix expressions,
 source files or the Nix store.
 
-These guides describe this checkout. The latest published version at the time
-of this update is [v0.12.0](https://github.com/brizzbuzz/opnix/releases/tag/v0.12.0).
-See [Unreleased](../CHANGELOG.md#unreleased) before relying on newer features
-such as local status, retrieval deadlines and inactive-unit starts. A roadmap
-milestone is not a release.
+These guides describe this checkout. Local status, retrieval deadlines and
+opt-in starts for inactive units require v0.13.0 or later. See the
+[changelog](../CHANGELOG.md) and [migration guide](migration-guide.md)
+before upgrading.
 
 ## Capability matrix
 
