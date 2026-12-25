@@ -320,21 +320,19 @@ func (m *Manager) IsServiceRunning(serviceName string) (bool, error) {
 	return status.ActiveState == "active", nil
 }
 
-func (m *Manager) shouldRecoverService(serviceName string) (bool, error) {
+func (m *Manager) shouldStartService(serviceName string, startOnChange bool) (bool, error) {
 	status, err := m.getServiceStatus(serviceName)
 	if err != nil {
 		return false, err
 	}
 
-	if status.ActiveState == "active" {
-		return false, nil
-	}
-
+	// Recovery is independent of change detection. Only an explicit opt-in
+	// on a changed output may otherwise wake an inactive unit.
 	if status.ActiveState == "failed" {
 		return true, nil
 	}
 
-	return status.ActiveState == "inactive" && status.Result == "dependency", nil
+	return status.ActiveState == "inactive" && (status.Result == "dependency" || startOnChange), nil
 }
 
 func (m *Manager) getServiceStatus(serviceName string) (serviceStatus, error) {

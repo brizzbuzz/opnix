@@ -21,6 +21,35 @@ We're working on expanding our example collection. Check back for more examples 
 
 ## Quick Reference
 
+### Start a reconciliation oneshot on change
+
+This NixOS example assumes a local helper that reads a credential file and sets the application's desired state only if it differs. Replace the helper path with your own executable. Repeated requests must be safe, and the helper must not log credentials.
+
+```nix
+{ config, ... }: {
+  services.onepassword-secrets = {
+    enable = true;
+    systemdIntegration = {
+      enable = true;
+      changeDetection.enable = true;
+    };
+    secrets.appToken = {
+      reference = "op://Example/Service/token";
+      services.reconcile.startOnChange = true;
+    };
+  };
+
+  systemd.services.reconcile.serviceConfig = {
+    Type = "oneshot";
+    RemainAfterExit = false;
+    LoadCredential = "token:${config.services.onepassword-secrets.secretPaths.appToken}";
+    ExecStart = "/usr/local/bin/reconcile-app --token-file %d/token";
+  };
+}
+```
+
+After a successful run the unit becomes inactive. A later token change starts it again, even if an operator stopped it. To react to rendered content instead, set `templates.<name>.services.reconcile.startOnChange = true` and point `LoadCredential` at the template path. A successful dispatch means systemd accepted the request; check the unit result separately.
+
 ### Common Patterns
 
 #### Basic Secret Declaration

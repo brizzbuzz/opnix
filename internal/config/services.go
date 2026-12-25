@@ -12,10 +12,11 @@ import (
 // ServicePolicy describes the effective action for one output and unit.
 // A nonempty signal replaces both restart and reload.
 type ServicePolicy struct {
-	Name    string
-	Restart bool
-	Signal  string
-	After   []string
+	Name          string
+	Restart       bool
+	StartOnChange bool
+	Signal        string
+	After         []string
 }
 
 // ServiceDeclarations tracks compatible policies across secrets and templates.
@@ -53,6 +54,9 @@ func (seen ServiceDeclarations) Parse(raw any, restart bool) ([]ServicePolicy, e
 		// systemctl accepts a service name with or without its suffix.
 		key := strings.TrimSuffix(name, ".service")
 		if prior, ok := seen[key]; ok {
+			if prior.StartOnChange != policy.StartOnChange {
+				return nil, fmt.Errorf("conflicting service actions for %q: all declarations must agree on startOnChange", key)
+			}
 			if prior.Signal != policy.Signal {
 				return nil, fmt.Errorf("conflicting service actions for %q: use the same signal everywhere or use restart/reload", key)
 			}
@@ -85,6 +89,11 @@ func parseService(name string, raw any, restart bool) (ServicePolicy, error) {
 				if !ok {
 					return p, fmt.Errorf("restart must be a boolean")
 				}
+			}
+		case "startOnChange":
+			p.StartOnChange, ok = value.(bool)
+			if !ok {
+				return p, fmt.Errorf("startOnChange must be a boolean")
 			}
 		case "signal":
 			if value != nil {

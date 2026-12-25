@@ -237,6 +237,7 @@ in {
             secrets.testSecret = {
               reference = "op://Example/Service/password";
               services.example = {};
+              services.shared.startOnChange = true;
               services.shared.after = ["z.service" "common.target" "opnix-secrets.service"];
             };
             secrets.testFile = {
@@ -248,6 +249,7 @@ in {
               path = "app.conf";
               content = "password=${config.services.onepassword-secrets.placeholder.testSecret}";
               services.example = {};
+              services.shared.startOnChange = true;
               services.shared.after = ["common.target" "a.service" "a.service"];
               services.emptyOrder.after = [];
             };
@@ -299,7 +301,9 @@ in {
           any(.secrets[]; .name == "testSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
           any(.secrets[]; .name == "testFile" and .kind == "file" and .services == ["example","listOnly"]) and
           ([.secrets[], .templates[]] | map(select(.name == "testSecret" or .name == "appConfig") | .services.example) |
-            all(. == {"restart":true,"signal":null,"after":["opnix-secrets.service"]})) and
+            all(. == {"restart":true,"startOnChange":false,"signal":null,"after":["opnix-secrets.service"]})) and
+          any(.secrets[]; .name == "testSecret" and .services.shared.startOnChange == true) and
+          any(.templates[]; .name == "appConfig" and .services.shared.startOnChange == true) and
           any(.templates[]; .name == "appConfig" and .path == "/var/lib/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services.example.restart == true)
         ' "$config_file" >/dev/null
         touch $out
