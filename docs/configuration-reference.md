@@ -39,7 +39,7 @@ services.onepassword-secrets = {
 
 A nonempty `OP_SERVICE_ACCOUNT_TOKEN` in the refresh process takes precedence over the file. This also applies to NixOS, nix-darwin and Home Manager wrappers. Do not put a token in a Nix expression.
 
-Without an override, the wrappers skip retrieval and exit 0 if the token file is missing. **This is not a successful refresh.** They do not check output availability. An empty or unreadable token file is an error. Restore access and rerun the refresh before relying on the outputs.
+Without an override, a missing token file skips retrieval without an error. Home Manager continues with later activation steps; standalone service wrappers exit 0. **This is not a successful refresh.** They do not check output availability. An empty or unreadable token file is an error. Restore access and rerun the refresh before relying on the outputs.
 
 Direct `opnix secret` exits 1 for all three token failures. After loading the configuration, it counts primary secret and template files as present, missing or unknown without reading their contents. Managed aliases are not counted. A present file may be stale or unrelated; unknown means the destination could not be established safely. No files are published or services notified by the CLI on these failures.
 

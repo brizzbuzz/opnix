@@ -32,7 +32,16 @@
     ${lib.concatMapStringsSep "\n" retrieve configFiles}
   '';
 in {
-  inherit refresh;
+  # Home Manager embeds this fragment in a larger activation script.
+  # Confine the missing-token exit to OpNix and propagate real failures.
+  refresh =
+    if home
+    then ''
+      (
+        ${refresh}
+      )
+    ''
+    else refresh;
 
   poll = ''
     # Stop on the first error so the EXIT trap sees the failing status.
