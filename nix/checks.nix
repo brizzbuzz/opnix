@@ -5,6 +5,9 @@
   buildOpnix,
 }:
 {
+  refresh = import ./checks/refresh.nix {inherit pkgs;};
+  polling = import ./checks/polling.nix {inherit pkgs;};
+
   # Run tests
   go-tests = pkgs.buildGoModule {
     pname = "opnix-go-tests";
@@ -185,7 +188,6 @@ in {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = hmConfig.home.activation.retrieveOpnixSecrets;
       } ''
-        source ${./check-refresh.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-hm-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
           any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
@@ -216,7 +218,6 @@ in {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = darwinConfig.launchd.daemons.opnix-secrets.script;
       } ''
-        source ${./check-refresh.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
           any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
@@ -289,8 +290,7 @@ in {
     assert defaultPollingConfig.services.onepassword-secrets.secrets.testFile.kind == "file";
     assert enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig.Type == "oneshot";
     assert !(enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig ? RemainAfterExit);
-    assert nixpkgs.lib.hasInfix "systemctl stop opnix-secrets-watcher.path" enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
-    assert nixpkgs.lib.hasInfix "trap restore_watcher EXIT" enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
+    assert enabledPollingConfig.systemd.paths.opnix-secrets-watcher.pathConfig.Unit == "opnix-secrets-restart.service";
     assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.OnActiveSec == "45min";
     assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.OnUnitActiveSec == "45min";
     assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.Unit == "opnix-secrets-poll.service";
@@ -298,7 +298,6 @@ in {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = defaultPollingConfig.systemd.services.opnix-secrets.script;
       } ''
-        source ${./check-refresh.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "testSecret"}>' '
           any(.secrets[]; .name == "testSecret" and .kind == "field" and .reference == "op://Example/Service/password") and

@@ -458,53 +458,17 @@ in {
         ++ (lib.optional hasDeclarativeSecrets declarativeConfigFile)
       );
 
-      processSecretsScript = ''
-        # Ensure output directory exists with correct permissions
-        mkdir -p ${cfg.outputDir}
-        chmod 751 ${cfg.outputDir}
-
-        ${import ./token-check.nix {
-          inherit lib;
-          inherit (cfg) tokenFile;
-          group = opnixGroup;
-        }}
-
-        # Run the secrets retrieval tool for each config file
-        ${lib.concatMapStringsSep "\n" (configFile: ''
-            ${pkgsWithOverlay.opnix}/bin/opnix secret \
-              --token-file ${lib.escapeShellArg cfg.tokenFile} \
-              --config ${configFile} \
-              --output ${cfg.outputDir}
-          '')
-          allConfigFiles}
-
-      '';
-
-      pollSecretsScript = ''
-        ${lib.optionalString cfg.systemdIntegration.changeDetection.enable ''
-          watcher_was_active=false
-          if ${pkgs.systemd}/bin/systemctl is-active --quiet opnix-secrets-watcher.path; then
-            ${pkgs.systemd}/bin/systemctl stop opnix-secrets-watcher.path
-            watcher_was_active=true
-          fi
-
-          restore_watcher() {
-            poll_status=$?
-            if [ "$watcher_was_active" = true ]; then
-              if ! ${pkgs.systemd}/bin/systemctl start opnix-secrets-watcher.path; then
-                echo "ERROR: Failed to restore opnix-secrets-watcher.path" >&2
-                if [ "$poll_status" -eq 0 ]; then
-                  poll_status=1
-                fi
-              fi
-            fi
-            exit "$poll_status"
-          }
-          trap restore_watcher EXIT
-        ''}
-
-        ${processSecretsScript}
-      '';
+      scripts = import ./refresh-scripts.nix {
+        inherit lib;
+        inherit (cfg) tokenFile outputDir;
+        configFiles = allConfigFiles;
+        group = opnixGroup;
+        opnix = "${pkgsWithOverlay.opnix}/bin/opnix";
+        systemctl =
+          if cfg.systemdIntegration.changeDetection.enable
+          then "${pkgs.systemd}/bin/systemctl"
+          else null;
+      };
     in
       lib.mkMerge [
         # Validation assertions
@@ -572,7 +536,7 @@ in {
               Group = opnixGroup;
             };
 
-            script = processSecretsScript;
+            script = scripts.refresh;
           };
         }
 
@@ -606,22 +570,7 @@ in {
                   User = "root";
                 };
 
-                script = ''
-                  echo "OpNix secrets changed, triggering service restart evaluation..."
-
-                  # Re-run opnix to process changes and handle service restarts
-                  # The change detection logic is handled in the Go code
-                  ${lib.concatMapStringsSep "\n" (configFile: ''
-                      echo "Re-processing config file for service changes: ${configFile}"
-                      ${pkgsWithOverlay.opnix}/bin/opnix secret \
-                        --token-file ${cfg.tokenFile} \
-                        --config ${configFile} \
-                        --output ${cfg.outputDir} || true
-                    '')
-                    allConfigFiles}
-
-                  echo "OpNix service restart evaluation completed"
-                '';
+                script = scripts.watcher;
               };
             };
 
@@ -635,7 +584,7 @@ in {
                   User = "root";
                   Group = opnixGroup;
                 };
-                script = pollSecretsScript;
+                script = scripts.poll;
               };
             };
           in

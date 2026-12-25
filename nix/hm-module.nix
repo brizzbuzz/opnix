@@ -304,21 +304,14 @@ in {
       '';
 
       # Retrieve secrets during activation
-      home.activation.retrieveOpnixSecrets = lib.hm.dag.entryAfter ["createOpnixDirs"] ''
-        ${import ./token-check.nix {
+      home.activation.retrieveOpnixSecrets =
+        lib.hm.dag.entryAfter ["createOpnixDirs"]
+        (import ./refresh-scripts.nix {
           inherit lib;
           inherit (cfg) tokenFile;
-        }}
-
-        # Retrieve secrets for each config file
-        ${lib.concatMapStringsSep "\n" (configFile: ''
-            $DRY_RUN_CMD ${pkgsWithOverlay.opnix}/bin/opnix secret \
-              --token-file ${lib.escapeShellArg cfg.tokenFile} \
-              --config ${configFile} \
-              --output "$HOME"
-          '')
-          allConfigFiles}
-      '';
+          configFiles = allConfigFiles;
+          opnix = "${pkgsWithOverlay.opnix}/bin/opnix";
+        }).refresh;
     }))
   ];
 }

@@ -50,6 +50,23 @@ This NixOS example assumes a local helper that reads a credential file and sets 
 
 After a successful run the unit becomes inactive. A later token change starts it again, even if an operator stopped it. To react to rendered content instead, set `templates.<name>.services.reconcile.startOnChange = true` and point `LoadCredential` at the template path. A successful dispatch means systemd accepted the request; check the unit result separately.
 
+### Poll for remote changes on NixOS
+
+Polling is off by default. To enable it for an existing configuration:
+
+```nix
+services.onepassword-secrets.systemdIntegration.polling = {
+  enable = true;
+  interval = "45min";
+};
+```
+
+If a poll reports a watcher restoration failure, check both units without starting another refresh:
+
+```sh
+systemctl status opnix-secrets-poll.service opnix-secrets-watcher.path
+```
+
 ### Check a skipped refresh
 
 If the service reports `Refresh skipped: token file missing; output availability unknown`, check a required path without printing its contents:
