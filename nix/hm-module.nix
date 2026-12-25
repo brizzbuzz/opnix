@@ -290,11 +290,8 @@ in {
       # Create necessary directories for declarative secrets
       home.activation.createOpnixDirs = lib.hm.dag.entryBefore ["checkLinkTargets"] ''
         # Create parent directories for all declarative secrets
-        ${lib.concatMapStringsSep "\n" (name: let
-          secret = cfg.secrets.${name};
-          secretPath = resolveHomeSecretPath name secret;
-        in ''
-          $DRY_RUN_CMD mkdir -p ${lib.escapeShellArg (builtins.dirOf secretPath)}
+        ${lib.concatMapStringsSep "\n" (name: ''
+          $DRY_RUN_CMD mkdir -p ${lib.escapeShellArg (builtins.dirOf cfg.secretPaths.${name})}
         '') (builtins.attrNames cfg.secrets)}
       '';
 

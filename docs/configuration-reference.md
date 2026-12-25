@@ -55,7 +55,7 @@ services.onepassword-secrets = {
 - **Type**: `listOf path`
 - **Default**: `[]`
 - **Description**: List of JSON configuration files containing secrets
-- **Notes**: Supports multiple config files for organization
+- **Notes**: Supports multiple config files for organization. Supply literal paths, not shell-quoted strings. The wrappers pass each config, token and output path as one argument. For example, `"/etc/opnix/team config.json"` needs no extra quotes around the filename. Home Manager expands the activation user's `$HOME` for its output directory, not shell expressions embedded in configured paths.
 
 **Example:**
 ```nix

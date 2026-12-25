@@ -119,6 +119,10 @@
               secrets =
                 paths.secrets
                 // {
+                  quotedSecret = {
+                    reference = "op://Example/Service/password";
+                    path = ".config/space 'quote' $HOME ; $(touch unexpected)/key";
+                  };
                   defaultSecret.reference = "op://Example/Service/password";
                   fileSecret = {
                     reference = "op://Example/Document/archive.bin";
@@ -195,6 +199,10 @@
       ];
     }).config;
 in {
+  wrapper-arguments = import ./checks/arguments.nix {
+    inherit pkgs;
+    home = hmConfig;
+  };
   hm-module-evaluation =
     assert !(hmConfig.programs.onepassword-secrets.placeholder ? fileSecret);
     assert hmConfig.programs.onepassword-secrets.placeholder.defaultSecret == "<OPNIX:7ab73f276766e0ae10ed5dbd2bad50a3db7dda14a35a05a91df135dd3769adfa>";
