@@ -208,10 +208,12 @@ func TestNewClientRetriesTransientInitializationFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := os.Stderr
-	os.Stderr = log
 	var client *Client
-	synctest.Test(t, func(t *testing.T) { client, err = NewClient("") })
-	os.Stderr = original
+	synctest.Test(t, func(t *testing.T) {
+		os.Stderr = log
+		defer func() { os.Stderr = original }()
+		client, err = NewClient("")
+	})
 	if err != nil {
 		t.Fatalf("expected client initialization to succeed after retries: %v", err)
 	}

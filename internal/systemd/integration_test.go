@@ -31,20 +31,25 @@ func mockSystemdIntegration(t *testing.T) config.SystemdIntegration {
 }
 
 func TestNewManager(t *testing.T) {
-	// Test with systemctl available (most systems)
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
 	cfg := mockSystemdIntegration(t)
+	if _, err := NewManager(cfg); err == nil {
+		t.Fatal("expected an error without systemctl")
+	}
+	fake := writeFakeSystemctl(t, dir)
 	manager, err := NewManager(cfg)
-
 	if err != nil {
-		// If systemctl is not available, skip this test
-		t.Skipf("systemctl not available, skipping test: %v", err)
-		return
+		t.Fatal(err)
 	}
 
 	if manager == nil {
 		t.Fatal("Expected manager to be created, got nil")
 	}
 
+	if manager.systemctl != fake {
+		t.Fatal("manager did not select the fixture systemctl")
+	}
 	if manager.config.Enable != cfg.Enable {
 		t.Errorf("Expected Enable=%v, got %v", cfg.Enable, manager.config.Enable)
 	}
@@ -224,11 +229,14 @@ func TestSharedServicePolicy(t *testing.T) {
 }
 
 func TestManagerDryRun(t *testing.T) {
-	cfg := mockSystemdIntegration(t)
-	manager, err := NewManager(cfg)
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	writeFakeSystemctl(t, dir)
+	log := checkpointFile(t, dir, "actions", "")
+	t.Setenv("FAKE_SYSTEMCTL_LOG", log)
+	manager, err := NewManager(mockSystemdIntegration(t))
 	if err != nil {
-		t.Skipf("systemctl not available, skipping test: %v", err)
-		return
+		t.Fatal(err)
 	}
 
 	// Enable dry run
@@ -240,6 +248,9 @@ func TestManagerDryRun(t *testing.T) {
 	err = manager.executeServiceAction(action)
 	if err != nil {
 		t.Errorf("Expected no error in dry run mode, got: %v", err)
+	}
+	if data, err := os.ReadFile(log); err != nil || len(data) != 0 {
+		t.Fatal("dry run dispatched a service action")
 	}
 }
 
@@ -604,7 +615,9 @@ case "$1" in
     ;;
   show)
     printf '%s\n' "$2" >> "$FAKE_SYSTEMCTL_DIR/probes"
-    cat "$FAKE_SYSTEMCTL_DIR/$2.status"
+    while IFS= read -r line || [ -n "$line" ]; do
+      printf '%s\n' "$line"
+    done < "$FAKE_SYSTEMCTL_DIR/$2.status"
     ;;
   --no-block)
     printf '%s %s %s\n' "$1" "$2" "$3" >> "$FAKE_SYSTEMCTL_LOG"
