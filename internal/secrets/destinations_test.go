@@ -45,6 +45,32 @@ func TestOrdinaryOutputFollowsParentAndFinalLinks(t *testing.T) {
 	}
 }
 
+func TestPreflightPathBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(".", filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		first, second string
+		conflict      bool
+	}{
+		{"app", "app/config/key", true},
+		{"app", "alias/app", true},
+		{"app", "alias/app/config/key", true},
+		{"app", "apple/config", false},
+		{"app/config", "alias/app/config.json", false},
+		{"app/config", "app/key", false},
+	} {
+		for _, pair := range [][2]string{{tc.first, tc.second}, {tc.second, tc.first}} {
+			cfg := &config.Config{Secrets: []config.Secret{{Path: pair[0]}, {Path: pair[1]}}}
+			_, err := NewProcessor(nil, dir).prepare(cfg)
+			if (err != nil) != tc.conflict || (err != nil && err.Error() != "conflicting output paths") {
+				t.Errorf("paths %q: conflict=%t, got %v", pair, tc.conflict, err)
+			}
+		}
+	}
+}
+
 func TestPreflightRejectsUnsafeDestinations(t *testing.T) {
 	for _, kind := range []string{"field", "file", "template", "managed link"} {
 		fixtures := []string{"hard link", "directory", "fifo"}

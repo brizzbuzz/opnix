@@ -84,6 +84,7 @@ sudo nixos-rebuild switch --flake .
 
 ### Guides
 - **[Runtime Templates](./runtime-templates.md)** - Render configuration files with secrets at runtime
+- **[Refresh benchmarks](./benchmarks.md)** - Reproduce local processing and service notification measurements
 - **[Best Practices](./best-practices.md)** - Security, performance, and operational recommendations
 - **[Troubleshooting](./troubleshooting.md)** - Common issues and debugging techniques
 

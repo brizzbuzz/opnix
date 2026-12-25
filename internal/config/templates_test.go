@@ -11,10 +11,10 @@ func TestRenderTemplate(t *testing.T) {
 		t.Fatalf("unexpected placeholder: %s", marker)
 	}
 	value := "line one\n" + Placeholder("unknown")
-	got, err := RenderTemplate(marker+":"+marker+":"+Placeholder("empty"), map[string]string{
-		"password": value,
-		"empty":    "",
-	})
+	values := make(TemplateValues)
+	values.Set("password", value)
+	values.Set("empty", "")
+	got, err := values.Render(marker + ":" + marker + ":" + Placeholder("empty"))
 	if err != nil || got != value+":"+value+":" {
 		t.Fatalf("unexpected render result: error=%v", err)
 	}
@@ -22,7 +22,7 @@ func TestRenderTemplate(t *testing.T) {
 
 func TestRenderTemplateRejectsMarkersWithoutLeakingContent(t *testing.T) {
 	for _, content := range []string{"sensitive <OPNIX:bad>", "sensitive <OPNIX:unfinished", "sensitive " + Placeholder("unknown"), "sensitive <OPNIX:>", "sensitive <OPNIX:" + strings.Repeat("a", 64) + ">>"} {
-		_, err := RenderTemplate(content, nil)
+		_, err := TemplateValues(nil).Render(content)
 		if err == nil || strings.Contains(err.Error(), "sensitive") {
 			t.Fatalf("expected sanitized error, got %v", err)
 		}

@@ -14,13 +14,17 @@ func Placeholder(name string) string {
 	return fmt.Sprintf("%s%x>", placeholderPrefix, sum)
 }
 
-// RenderTemplate substitutes known markers in one pass without interpreting values.
+// TemplateValues indexes markers for all templates in a single refresh.
+type TemplateValues map[string]string
+
+// Set registers a named field without interpreting its value.
+func (v TemplateValues) Set(name, value string) {
+	v[Placeholder(name)] = value
+}
+
+// Render substitutes known markers in one pass without interpreting values.
 // Errors deliberately exclude both template content and secret values.
-func RenderTemplate(content string, values map[string]string) (string, error) {
-	markers := make(map[string]string, len(values))
-	for name, value := range values {
-		markers[Placeholder(name)] = value
-	}
+func (markers TemplateValues) Render(content string) (string, error) {
 	var result strings.Builder
 	for {
 		start := strings.Index(content, placeholderPrefix)
