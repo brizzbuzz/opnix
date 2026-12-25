@@ -216,8 +216,12 @@ func (c *Config) Validate() error {
 	if err := validator.ValidateConfigStruct(c.convertToValidationSecrets()); err != nil {
 		return err
 	}
+	declarations := make(ServiceDeclarations)
 	names := map[string]bool{}
-	for _, s := range c.Secrets {
+	for i, s := range c.Secrets {
+		if _, err := declarations.Parse(s.Services, c.SystemdIntegration.RestartOnChange); err != nil {
+			return fmt.Errorf("secret[%d]: %w", i, err)
+		}
 		if s.Name != "" {
 			if names[s.Name] {
 				return fmt.Errorf("duplicate secret name %q", s.Name)
@@ -226,7 +230,10 @@ func (c *Config) Validate() error {
 		}
 	}
 	templates := map[string]bool{}
-	for _, t := range c.Templates {
+	for i, t := range c.Templates {
+		if _, err := declarations.Parse(t.Services, c.SystemdIntegration.RestartOnChange); err != nil {
+			return fmt.Errorf("template[%d]: %w", i, err)
+		}
 		if t.Name == "" || t.Path == "" {
 			return fmt.Errorf("template name and path are required")
 		}

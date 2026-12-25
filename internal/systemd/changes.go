@@ -55,18 +55,15 @@ func (m *Manager) ProcessOutputChanges(outputs []Output) error {
 func (m *Manager) planChanges(outputs []Output) (*changePlan, error) {
 	plan := &changePlan{units: make(map[string]*plannedUnit)}
 	// Preserve restart precedence and break ties independently of input order.
+	declarations := make(config.ServiceDeclarations)
 	ordered := slices.Clone(outputs)
 	slices.SortFunc(ordered, func(a, b Output) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Name, b.Name))
 	})
 	for _, output := range ordered {
-		actions, err := m.ExtractServiceActions(config.Secret{Services: output.Services}, output.Name)
+		actions, err := declarations.Parse(output.Services, m.config.RestartOnChange)
 		if err != nil {
-			if !m.config.ErrorHandling.ContinueOnError {
-				return nil, err
-			}
-			fmt.Fprintf(os.Stderr, "WARNING: Failed to extract service actions for %s: %v\n", output.Name, err)
-			continue
+			return nil, err
 		}
 		// Unchanged outputs still participate in failed-unit recovery.
 		for _, action := range actions {
@@ -96,7 +93,7 @@ func (m *Manager) planChanges(outputs []Output) (*changePlan, error) {
 		for _, action := range actions {
 			unit := plan.units[action.Name]
 			if !unit.changed || (action.Restart && !unit.action.Restart) {
-				unit.action = action
+				unit.action.ServicePolicy = action
 			}
 			unit.changed = true
 			pending.required = append(pending.required, unit)
@@ -122,7 +119,7 @@ func (m *Manager) dispatch(plan *changePlan) error {
 		}
 		action := unit.action
 		if recoverService {
-			action = ServiceAction{Name: name, Start: true}
+			action = ServiceAction{ServicePolicy: config.ServicePolicy{Name: name}, Start: true}
 		} else if !unit.changed {
 			continue
 		}

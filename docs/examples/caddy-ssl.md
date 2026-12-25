@@ -304,7 +304,8 @@ Fields:
             restart = true;
             after = ["opnix-secrets.service"];
           };
-          # Also notify monitoring service
+          # Use the same signal on every output that notifies cert-monitor.
+          # Do not also list cert-monitor in a secret or template's simple list.
           cert-monitor = {
             restart = false;
             signal = "SIGHUP";
