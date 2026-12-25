@@ -305,19 +305,10 @@ in {
 
       # Retrieve secrets during activation
       home.activation.retrieveOpnixSecrets = lib.hm.dag.entryAfter ["createOpnixDirs"] ''
-        # Handle missing token file gracefully
-        if [ ! -f ${lib.escapeShellArg cfg.tokenFile} ]; then
-          echo "WARNING: Token file ${cfg.tokenFile} does not exist!" >&2
-          echo "INFO: Using existing secrets, skipping updates" >&2
-          echo "INFO: Run 'opnix token set' to configure the token" >&2
-          exit 0
-        fi
-
-        if [ ! -r ${lib.escapeShellArg cfg.tokenFile} ]; then
-          echo "ERROR: Cannot read system token at ${cfg.tokenFile}" >&2
-          echo "INFO: Make sure the system token can be accessed by your user" >&2
-          exit 1
-        fi
+        ${import ./token-check.nix {
+          inherit lib;
+          inherit (cfg) tokenFile;
+        }}
 
         # Retrieve secrets for each config file
         ${lib.concatMapStringsSep "\n" (configFile: ''

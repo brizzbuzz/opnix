@@ -150,7 +150,18 @@ func runProviderFailure(t *testing.T, kind opnixerrors.ProviderErrorKind, source
 	s.loadConfig = func(string) (*config.Config, error) { return cfg, nil }
 	s.newClient = func(string) (secrets.SecretClient, error) { return client, nil }
 
-	stderr, err := os.CreateTemp(dir, "stderr")
+	code, diagnostic := runSecretDiagnostic(t, s)
+	for _, name := range []string{"field", "file", "app"} {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != "old" {
+			t.Errorf("%s changed after failed resolution", name)
+		}
+	}
+	return code, diagnostic
+}
+
+func runSecretDiagnostic(t *testing.T, s *secretCommand) (int, string) {
+	t.Helper()
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +175,6 @@ func runProviderFailure(t *testing.T, kind opnixerrors.ProviderErrorKind, source
 	output, err := os.ReadFile(stderr.Name())
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range []string{"field", "file", "app"} {
-		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != "old" {
-			t.Errorf("%s changed after failed resolution", name)
-		}
 	}
 	return code, strings.TrimSpace(string(output))
 }
