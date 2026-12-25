@@ -29,7 +29,7 @@
             after = lib.mkOption {
               type = lib.types.listOf lib.types.str;
               default = ["opnix-secrets.service"];
-              description = "Additional systemd dependencies for this service";
+              description = "Additional units to order this service after, without pulling them in";
             };
           };
         }));
@@ -601,34 +601,22 @@ in {
         (lib.mkIf cfg.systemdIntegration.enable {
           # Collect all services that need dependency management
           systemd.services = let
-            # Extract services from individual secrets
-            servicesFromSecrets = lib.flatten (lib.mapAttrsToList (
-                name: secret:
-                  if lib.isList secret.services
-                  then secret.services
-                  else lib.attrNames secret.services
-              )
-              cfg.secrets);
+            # Group ordering edges by consumer, regardless of declaration format.
+            ordering = services:
+              if lib.isList services
+              then lib.genAttrs services (_: [])
+              else lib.mapAttrs (_: policy: policy.after) services;
+            outputs = lib.attrValues cfg.secrets ++ lib.attrValues cfg.templates;
+            declarations =
+              [(ordering cfg.systemdIntegration.services)]
+              ++ map (output: ordering output.services) outputs;
 
-            # Combine with global services list
-            servicesFromTemplates = lib.flatten (lib.mapAttrsToList (
-                _: template:
-                  if lib.isList template.services
-                  then template.services
-                  else lib.attrNames template.services
-              )
-              cfg.templates);
-            allServices = lib.unique (cfg.systemdIntegration.services ++ servicesFromSecrets ++ servicesFromTemplates);
-
-            # Generate service configurations
-            serviceConfigs = lib.listToAttrs (map (serviceName: {
-                name = serviceName;
-                value = {
-                  after = ["opnix-secrets.service"];
-                  wants = ["opnix-secrets.service"];
-                };
+            serviceConfigs =
+              lib.zipAttrsWith (_: lists: {
+                after = lib.unique (["opnix-secrets.service"] ++ lib.sort builtins.lessThan (lib.concatLists lists));
+                wants = ["opnix-secrets.service"];
               })
-              allServices);
+              declarations;
 
             # Add restart service if change detection is enabled
             restartService = lib.optionalAttrs cfg.systemdIntegration.changeDetection.enable {
