@@ -2,96 +2,55 @@
 
 Secure 1Password secrets integration for NixOS, nix-darwin, and Home Manager.
 
-## Features
+This branch includes [unreleased changes](CHANGELOG.md#unreleased) since
+[v0.12.0](https://github.com/brizzbuzz/opnix/releases/tag/v0.12.0).
+OpNix retrieves fields and binary files and renders templates **at runtime**.
+The Nix store holds configuration and references, not the resolved values.
 
-- **Declarative Secrets**: Define secrets directly in Nix configuration
-- **Service Integration**: NixOS can restart systemd consumers on changes. [nix-darwin](docs/configuration-reference.md#nix-darwin-retrieval) uses launchd for retrieval only.
-- **Multi-Platform**: Full support for NixOS, nix-darwin, and Home Manager
-- **Secure**: Uses 1Password service accounts with proper file permissions
-- **Reliable**: systemd services ensure secrets are available without breaking system boot
-- **Developer Shells**: Export 1Password secrets as environment variables inside flake devshells
+## Quick start
 
-## Quick Start
-
-Add OpNix to your flake:
+For an existing NixOS flake, add the input and include its module:
 
 ```nix
 {
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    opnix.url = "github:brizzbuzz/opnix";
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.opnix.url = "github:brizzbuzz/opnix";
 
   outputs = { nixpkgs, opnix, ... }: {
-    # NixOS
-    nixosConfigurations.yourhostname = nixpkgs.lib.nixosSystem {
+    nixosConfigurations.example = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
       modules = [
+        ./configuration.nix
         opnix.nixosModules.default
-        ./configuration.nix
-      ];
-    };
-
-    # nix-darwin
-    darwinConfigurations.yourhostname = nix-darwin.lib.darwinSystem {
-      modules = [
-        opnix.darwinModules.default
-        ./configuration.nix
-      ];
-    };
-
-    # Home Manager
-    homeConfigurations.yourusername = home-manager.lib.homeManagerConfiguration {
-      modules = [
-        opnix.homeManagerModules.default
-        ./home.nix
+        {
+          services.onepassword-secrets = {
+            enable = true;
+            secrets.appToken.reference = "op://Example/Service/token";
+          };
+        }
       ];
     };
   };
 }
 ```
 
-Configure secrets:
+Adapt the host, architecture and reference. Enabling the module installs the
+CLI. After rebuilding, set the system token interactively and rerun retrieval:
 
-```nix
-# NixOS/nix-darwin
-services.onepassword-secrets = {
-  enable = true;
-  tokenFile = "/etc/opnix-token";
-  secrets = {
-    databasePassword = {
-      reference = "op://Homelab/Database/password";
-      owner = "postgres";
-      services = ["postgresql"]; # NixOS only; omit on nix-darwin
-    };
-  };
-};
-
-# Home Manager
-programs.onepassword-secrets = {
-  enable = true;
-  secrets = {
-    sshPrivateKey = {
-      reference = "op://Personal/SSH/private-key";
-      path = ".ssh/id_rsa";
-      mode = "0600";
-    };
-  };
-};
-```
-
-Set up your token:
-
-```bash
-sudo nixos-rebuild switch --flake .
+```sh
 sudo opnix token set
 sudo systemctl restart opnix-secrets.service
+sudo journalctl -u opnix-secrets.service -n 20
+sudo test -s /var/lib/opnix/secrets/appToken
 ```
 
-> **Note:** On NixOS, `opnix` is automatically added to `environment.systemPackages` once
-> `services.onepassword-secrets.enable = true` and you rebuild — no separate CLI install or
-> overlay needed. If you previously added `opnix` manually on NixOS, that entry is now
-> redundant and can be removed. (On nix-darwin and Home Manager, CLI installation is
-> unchanged.)
+A missing token can skip retrieval without failing boot. File presence does
+not prove freshness, and a successful systemd request does not prove a
+consumer loaded the change. See [what happens on failure](docs/configuration-reference.md#what-remains-after-a-failed-refresh).
+
+For nix-darwin, Home Manager and standalone commands use the
+[setup guide](docs/getting-started.md). For environment variables see
+[development shells](docs/examples/devshell-env.md).
 
 ## Documentation
 
@@ -102,13 +61,17 @@ sudo systemctl restart opnix-secrets.service
 - **[Examples](./docs/examples/)** - Real-world configuration examples
 - **[Best Practices](./docs/best-practices.md)** - Security and operational guidance
 - **[Troubleshooting](./docs/troubleshooting.md)** - Common issues and solutions
-- **[Migration Guide](./docs/migration-guide.md)** - Upgrading from V0 to V1
+- **[Migration Guide](./docs/migration-guide.md)** - Upgrade and rollback guidance
 
 ## Platform Support
 
 The flake builds for Linux (x86-64 and ARM64) and Apple silicon macOS.
 Intel Macs (`x86_64-darwin`) are no longer supported. Intel Mac users can
 stay on [v0.12.0](https://github.com/brizzbuzz/opnix/releases/tag/v0.12.0) or maintain a fork.
+
+See the [capability matrix](docs/README.md#capability-matrix) for triggers, file
+options and service support. Only NixOS manages consumer units. On macOS
+launchd runs retrieval; Home Manager runs during activation.
 
 | Platform | Module | Use Case |
 |----------|--------|----------|

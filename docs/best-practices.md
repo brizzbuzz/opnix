@@ -47,16 +47,11 @@ services.onepassword-secrets = {
 ```
 
 #### Token File Best Practices
-```bash
-# Set up token with proper permissions
-sudo opnix token set
-sudo chmod 640 /etc/opnix-token
-sudo chown root:onepassword-secrets /etc/opnix-token
 
-# Verify permissions
-ls -la /etc/opnix-token
-# Should show: -rw-r----- 1 root onepassword-secrets
-```
+On NixOS use `sudo opnix token set`, then `sudo systemctl restart opnix-secrets.service`.
+The CLI writes a private 0600 file. When the system wrapper uses the file, it
+sets 0640 and root:onepassword-secrets. Group membership grants provider
+access, not just access to outputs. Keep private user tokens at 0600.
 
 #### Environment-Specific Tokens
 ```nix
@@ -85,7 +80,7 @@ secrets = {
   # Only use broader permissions when necessary
   sslCertificate = {
     reference = "op://Vault/SSL/cert";
-    mode = "0644";  # Readable by service group
+    mode = "0640";  # Readable by service group
     owner = "caddy";
     group = "caddy";
   };
@@ -156,28 +151,19 @@ configFiles = [
 ```
 
 #### Minimize API Calls
-```nix
-# Good: Use declarative configuration
-secrets = {
-  appDatabaseUrl = {
-    reference = "op://Vault/App/database-url";
-  };
-  appApiKey = {
-    reference = "op://Vault/App/api-key";
-  };
-};
 
-# Better: Single config file for related secrets
-configFiles = [ ./app-secrets.json ];
-```
+Keep related outputs in one declaration set or one JSON file. Each configuration
+runs separately. Within a refresh, OpNix batches distinct field references and
+shares file lookups. Change detection does not skip provider retrieval.
+See [local measurements](benchmarks.md) for the scope of these optimizations.
 
 #### Change Detection Optimization
 ```nix
 services.onepassword-secrets.systemdIntegration = {
   enable = true;
   changeDetection = {
-    enable = true;  # Only update when content actually changes
-    hashFile = "/var/lib/opnix/secret-hashes";
+    enable = true;  # Track content for consumer notifications
+    hashFile = "/var/lib/opnix/secret-hashes.json";
   };
 };
 ```
@@ -199,8 +185,8 @@ services.onepassword-secrets.systemdIntegration = {
 
 Boot-time retrieval remains immediate. The first timer poll runs after the
 configured interval, then repeats at that cadence. Each poll uses the normal
-content-based change detection, so managed services are restarted only when a
-materialized secret changes.
+content-based change detection. Pending actions and recovery starts can still
+be retried even when files are unchanged.
 
 Use a longer interval to reduce provider traffic. A failed poll is visible in
 `opnix-secrets-poll.service` logs and waits for the next timer activation; exit
@@ -263,7 +249,7 @@ services.onepassword-secrets = {
 };
 
 # Include in your flake.nix inputs
-inputs.opnix.url = "github:brizzbuzz/opnix/v0.6.0";  # Pin to specific version
+inputs.opnix.url = "github:brizzbuzz/opnix";  # Review and commit flake.lock
 ```
 
 #### Configuration Organization
@@ -292,39 +278,12 @@ services.onepassword-secrets.secrets = {
 ### Monitoring and Alerting
 
 #### Health Checks
-```nix
-# Monitor OpNix service health
-systemd.services.opnix-health-check = {
-  description = "OpNix Health Check";
-  serviceConfig = {
-    Type = "oneshot";
-    ExecStart = pkgs.writeScript "opnix-health-check" ''
-      #!/bin/bash
-      # Check if secrets are accessible
-      if [ ! -r /var/lib/opnix/secrets/database/password ]; then
-        echo "ERROR: Database password not accessible"
-        exit 1
-      fi
-      
-      # Check local access only, not provider authentication
-      if [ ! -r /etc/opnix-token ] || [ ! -s /etc/opnix-token ]; then
-        echo "ERROR: Token file missing, unreadable or empty"
-        exit 1
-      fi
-      
-      echo "OpNix health check passed"
-    '';
-  };
-};
 
-systemd.timers.opnix-health-check = {
-  wantedBy = [ "timers.target" ];
-  timerConfig = {
-    OnCalendar = "hourly";
-    Persistent = true;
-  };
-};
-```
+Check the latest attempt, required paths as the consumer user, and live application
+health independently. A successful oneshot, a readable file or a new mtime is not
+proof of freshness. Monitor [summary counters](configuration-reference.md#reading-refresh-summaries)
+and skips. For standalone invocations, consider [local status](status.md).
+The systemd exporter alone cannot establish provider access or successful rotation.
 
 #### Log Monitoring
 ```bash
@@ -336,21 +295,6 @@ journalctl -u opnix-secrets.service -f
 # - Network connectivity issues
 # - Secret retrieval failures
 # - Permission denied errors
-```
-
-#### Metrics Collection
-```nix
-# Collect metrics about secret operations
-services.prometheus.exporters.node = {
-  enable = true;
-  enabledCollectors = [ "systemd" ];
-};
-
-# Monitor OpNix service metrics:
-# - Service status and uptime
-# - Secret retrieval duration
-# - Error rates
-# - Token expiration warnings
 ```
 
 ### Disaster Recovery
@@ -395,24 +339,8 @@ sudo opnix token set --path /etc/opnix-emergency-token
 
 ### Development and Testing
 
-#### Development Environment
-```nix
-# Separate development configuration
-services.onepassword-secrets = {
-  enable = lib.mkIf (!config.environment.isDevelopment) true;
-  tokenFile = 
-    if config.environment.isDevelopment 
-    then "/etc/opnix-dev-token"
-    else "/etc/opnix-prod-token";
-  
-  secrets = lib.mkIf config.environment.isDevelopment {
-    # Development secrets with fake/test data
-    databasePassword = {
-      reference = "op://Dev-Vault/Test-DB/password";
-    };
-  };
-};
-```
+Use separate development accounts and synthetic fixtures. Never expose a
+production service account to a pull request or an untrusted development shell.
 
 #### Testing Strategy
 ```bash
@@ -428,23 +356,8 @@ sudo systemctl status opnix-secrets.service
 sudo journalctl -u opnix-secrets.service
 ```
 
-#### CI/CD Integration
-```yaml
-# GitHub Actions example
-name: OpNix Configuration Test
-on: [push, pull_request]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: cachix/install-nix-action@v22
-      - name: Test configuration
-        run: |
-          nix flake check
-          nix build .#nixosConfigurations.test.config.system.build.toplevel
-```
+For the project's fixtures and supported build targets, see the
+[release checklist](release-checklist.md). Never use real credentials in CI.
 
 ## Troubleshooting Best Practices
 
@@ -463,14 +376,9 @@ journalctl -u opnix-secrets.service -f --output=cat
 ```
 
 #### Configuration Validation
-```bash
-# Validate configuration before applying
-nix-instantiate --eval --strict -E 'with import <nixpkgs> {}; 
-  (import ./configuration.nix { inherit pkgs; }).services.onepassword-secrets'
 
-# Check secret references with 1Password CLI
-op item get "Database" --vault "Homelab" --format json
-```
+Build the intended generation without activation. Do not dump provider item
+JSON or evaluated secret configuration into CI logs.
 
 #### System State Inspection
 ```bash
@@ -488,29 +396,11 @@ getent group onepassword-secrets
 ### Common Issues and Solutions
 
 #### Permission Problems
-```bash
-# Fix common permission issues
-sudo chown -R root:onepassword-secrets /var/lib/opnix/secrets
-sudo chmod -R 640 /var/lib/opnix/secrets
-sudo chmod 750 /var/lib/opnix/secrets
 
-# Fix token permissions
-sudo chmod 640 /etc/opnix-token
-sudo chown root:onepassword-secrets /etc/opnix-token
-```
-
-#### Network Issues
-```bash
-# Test connectivity to 1Password
-curl -I https://my.1password.com/api/v1/ping
-
-# Check DNS resolution
-nslookup my.1password.com
-
-# Test with 1Password CLI
-op account list
-op vault list
-```
+Check traversal and read access as the consumer. Never use recursive chmod or
+chown to repair a secret tree: doing so can expose private files and remove
+directory search permissions. Correct the per-file declaration and refresh.
+See [troubleshooting](troubleshooting.md) for token, provider and network issues.
 
 #### Service Integration Issues
 ```bash
@@ -528,7 +418,7 @@ systemctl status caddy.service
 ### Upgrading OpNix Versions
 
 #### Pre-upgrade Checklist
-- [ ] **Backup current configuration** and secret files
+- [ ] **Review the configuration backup** and protect any sensitive state
 - [ ] **Review changelog** for breaking changes
 - [ ] **Test in staging environment** first
 - [ ] **Verify 1Password service account** permissions
@@ -566,31 +456,8 @@ sudo journalctl -u opnix-secrets.service --since "1 hour ago"
 
 ### Configuration Migration
 
-#### From V0 to V1
-```nix
-# V0 Configuration (deprecated)
-services.onepassword-secrets = {
-  enable = true;
-  configFile = ./secrets.json;
-  users = ["alice"];
-};
-
-# V1 Configuration (recommended)
-services.onepassword-secrets = {
-  enable = true;
-  # Legacy config files still supported
-  configFiles = [ ./secrets.json ];
-  
-  # New declarative format
-  secrets = {
-    databasePassword = {
-      reference = "op://Vault/DB/password";
-      owner = "postgres";
-      services = ["postgresql"];
-    };
-  };
-};
-```
+Follow the [migration guide](migration-guide.md). Retain references used by
+previous generations and finish pending notifications before downgrading.
 
 ## Security Compliance
 

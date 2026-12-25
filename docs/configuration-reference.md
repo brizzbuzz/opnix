@@ -10,6 +10,8 @@ This document provides a comprehensive reference for all OpNix configuration opt
 - [Secret Path References](#secret-path-references)
 - [Service Integration](#service-integration)
 - [Advanced Configuration](#advanced-configuration)
+- [Refresh outcomes and recovery](#reading-refresh-summaries)
+- [Development shell environments](#development-shell-environments)
 
 ## NixOS/nix-darwin Configuration
 
@@ -34,8 +36,8 @@ services.onepassword-secrets = {
 - **Description**: Path to file containing the 1Password service account token
 - **Notes**: 
   - File should contain only the token
-  - Recommended permissions: `640` (readable by root and opnix group)
-  - Use `opnix token set` command to configure
+  - Recommended permissions: `640` (readable by root and the onepassword-secrets group)
+  - Use `sudo opnix token set` for the default system location
 
 A nonempty `OP_SERVICE_ACCOUNT_TOKEN` in the refresh process takes precedence over the file. This also applies to NixOS, nix-darwin and Home Manager wrappers. Do not put a token in a Nix expression.
 
@@ -92,8 +94,7 @@ the secret into the Nix store, derivations, logs, or generation metadata.
 #### `users` (NixOS only)
 - **Type**: `listOf str`
 - **Default**: `[]`
-- **Description**: Users that should have access to secrets via group membership
-- **Notes**: Users are added to the `onepassword-secrets` group
+- **Description**: Users granted access to the **service account token** via the `onepassword-secrets` group. Prefer per-file ownership for consumers. On nix-darwin the module also installs the CLI for these users.
 
 **Example:**
 ```nix
@@ -122,23 +123,22 @@ services.onepassword-secrets = {
 **Example:**
 ```nix
 services.onepassword-secrets.secrets = {
-  example = {
-    databasePassword = {
-      reference = "op://Homelab/Database/password";
-      services = ["postgresql"];
-    };
-    sslCertificate = {
-      reference = "op://Homelab/SSL/certificate";
-      path = "/etc/ssl/certs/app.pem";
-      owner = "caddy";
-      mode = "0644";
-    };
-    encryptedKey = {
-      reference = "op://Homelab/Keys/server.age";
-      kind = "file";
-      path = "/etc/keys/server.age";
-    };
+  databasePassword = {
+    reference = "op://Homelab/Database/password";
+    services = ["postgresql"];
   };
+  sslCertificate = {
+    reference = "op://Homelab/SSL/certificate";
+    path = "/etc/ssl/certs/app.pem";
+    owner = "caddy";
+    mode = "0644";
+  };
+  encryptedKey = {
+    reference = "op://Homelab/Keys/server.age";
+    kind = "file";
+    path = "/etc/keys/server.age";
+  };
+};
 ```
 
 **Naming Rules:**
@@ -165,7 +165,7 @@ Each secret in the `secrets` attribute set supports these options:
 #### `path`
 - **Type**: `nullOr str`
 - **Default**: `null`
-- **Description**: Custom absolute path for the secret file. If null, uses `outputDir + secret name`
+- **Description**: Absolute or relative file path. Relative paths use `outputDir`; null uses the secret key. See [path templates](#pathtemplate).
 - **Example**: `"/etc/ssl/certs/app.pem"`
 
 **Destination checks:** OpNix checks the entire configuration before retrieving secrets or writing files. Parent directories may be symlinks. A field or binary file may point through a final symlink to an existing regular file; OpNix updates the target and leaves the link in place. A rendered template cannot use a final symlink. Dangling links, nonregular destinations (including directories, FIFOs and sockets), and conflicting outputs are rejected. Conflicts include aliases of the same target and using one output as a parent directory of another.
@@ -346,13 +346,13 @@ services.onepassword-secrets.systemdIntegration = {
 #### `services`
 - **Type**: `listOf str`
 - **Default**: `[]`
-- **Description**: Global list of services that depend on secrets
+- **Description**: NixOS ordering only. For change actions, declare units on individual outputs.
 - **Example**: `["caddy" "postgresql" "grafana"]`
 
 #### `restartOnChange`
 - **Type**: `bool`
 - **Default**: `true`
-- **Description**: Automatically restart services when secrets change
+- **Description**: Select restart rather than reload for simple lists. False selects reload, not disabled dispatch.
 
 #### `changeDetection`
 - **Type**: `changeDetectionOptions`
@@ -395,7 +395,7 @@ For example, if one unit accepts a restart and a second unit rejects it, the nex
 
 The normal boot-time `opnix-secrets.service` still retrieves secrets immediately.
 Polling uses a separate repeatable oneshot and the existing content hashes, so
-unchanged values do not restart managed services. Failed polls are recorded in
+unchanged, acknowledged outputs normally need no action. Pending requests and recovery starts remain possible. Failed polls are recorded in
 journald and are retried at the next configured interval rather than in a tight
 loop. A poll stops the local path watcher only if it was active. After a successful
 stop, the poll attempts to restore it on exit, including after a missing-token
@@ -504,7 +504,7 @@ programs.onepassword-secrets.secrets = {
 
 #### `group`
 - **Type**: `str`
-- **Default**: `"users"`
+- **Default**: `"users"` on Linux, `"staff"` on macOS
 - **Description**: File group
 
 #### `mode`
@@ -516,28 +516,21 @@ programs.onepassword-secrets.secrets = {
 
 ### JSON Configuration File Format
 
-When using `configFiles`, each JSON file should follow this structure:
+Each file is a separate configuration. This portable example uses the invoking
+account for new outputs. For a service account, set `owner` and `group` to
+existing names on the target. The CLI validates those names before retrieval.
 
 ```json
 {
   "secrets": [
     {
-      "path": "relative/path/to/secret",
-      "reference": "op://Vault/Item/field",
-      "owner": "user",
-      "group": "group", 
+      "path": "app/password",
+      "reference": "op://Example/Service/password",
       "mode": "0600"
     },
     {
-      "path": "ssl/certificate",
-      "reference": "op://Vault/SSL Certs/example.com/cert",
-      "owner": "caddy",
-      "group": "caddy",
-      "mode": "0644"
-    },
-    {
       "path": "keys/server.age",
-      "reference": "op://Vault/Keys/server.age",
+      "reference": "op://Example/Keys/server.age",
       "kind": "file",
       "mode": "0600"
     }
@@ -546,13 +539,12 @@ When using `configFiles`, each JSON file should follow this structure:
 ```
 
 **Required fields:**
-- `path`: Relative path for the secret
+- `path`: Absolute or relative destination (may be omitted with a JSON `pathTemplate`)
 - `reference`: 1Password reference
 
 **Optional fields:**
 - `kind`: `"field"` (default) or `"file"`
-- `owner`: File owner (default: "root" for system, username for Home Manager)
-- `group`: File group (default: "root" for system, "users" for Home Manager)
+- `owner`, `group`: In standalone JSON omitted IDs preserve existing ownership on replacement. New files use the creating process and filesystem defaults. Module defaults apply to declarations, not external JSON.
 - `mode`: File permissions (default: "0600")
 
 ### 1Password Reference Format
@@ -663,7 +655,7 @@ Manager configuration before OpNix retrieves secrets, and evaluated strings are
 often serialized into world-readable store paths. If an application requires an
 inline value rather than a file path or runtime command, generate that
 application's configuration outside the Nix store during activation or service
-startup. OpNix does not currently provide runtime template rendering.
+startup. Use [runtime templates](runtime-templates.md) for suitable formats. Substitution does not escape values.
 
 ## Service Integration
 
@@ -713,7 +705,7 @@ services.onepassword-secrets.secrets = {
 
 ### Global Service Dependencies
 
-Configure services to wait for secrets to be available:
+On NixOS, order units after the retrieval attempt:
 
 ```nix
 services.onepassword-secrets.systemdIntegration = {
@@ -723,7 +715,7 @@ services.onepassword-secrets.systemdIntegration = {
 };
 ```
 
-This automatically adds systemd dependencies so services wait for secrets to be deployed.
+The global list adds `After` and `Wants`, not `Requires` or a readiness check. It does not subscribe units to changes. Set `services` on the corresponding secrets or templates to request actions.
 
 ## Advanced Configuration
 
@@ -814,7 +806,7 @@ services.onepassword-secrets.systemdIntegration = {
   enable = true;
   changeDetection = {
     enable = true;
-    hashFile = "/var/lib/opnix/secret-hashes";
+    hashFile = "/var/lib/opnix/secret-hashes.json";
   };
 };
 ```
@@ -830,9 +822,7 @@ Use different token files for different environments:
 
 ```nix
 services.onepassword-secrets = {
-  tokenFile = "/run/secrets/opnix-token";
-  # or
-  tokenFile = "/home/user/.config/opnix/token";
+  tokenFile = "/run/secrets/opnix-token"; # provision before retrieval
 };
 ```
 
@@ -860,52 +850,27 @@ Describe your environment in Nix (or provide JSON on the CLI):
 - `vars` (required): Array of environment variable definitions.
   - `name` (required): Uppercase environment variable name.
   - `reference`: 1Password reference in the format `op://Vault/Item/field`.
-  - `value`: Static fallback value when no reference is needed.
+  - `value`: Nonsecret literal instead of a reference, not a fallback on lookup failure.
   - `optional`: Skip the variable when resolution fails instead of raising an error.
   - `preserveWhitespace`: Keep leading/trailing whitespace in the resolved value (defaults to trimming).
 - `format` (optional): Preferred output format (`shell`, `dotenv`, or `json`). Can be overridden with the CLI flag.
 
 ### CLI Usage
 
-Resolve environment variables on demand:
+Compare formats without a token. In real use, stdout contains sensitive values;
+send it only to a trusted consumer and check the exit status.
 
-```bash
-# Inline JSON for quick scripting
-opnix env --config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}'
-
-# Emit dotenv-compatible output
-opnix env --config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' --format dotenv
-
-# Produce a JSON object
-opnix env --config-json '{"vars":[{"name":"API_TOKEN","reference":"op://Homelab/API/token"}]}' --format json
+```sh
+opnix env --config-json '{"vars":[{"name":"MODE","value":"dev"}]}' --format shell
+opnix env --config-json '{"vars":[{"name":"MODE","value":"dev"}]}' --format dotenv
+opnix env --config-json '{"vars":[{"name":"MODE","value":"dev"}]}' --format json
 ```
 
 The command reads tokens from `OP_SERVICE_ACCOUNT_TOKEN` or `--token-file` just like `opnix secret`. Static `value` entries do not require a token.
 
 ### Devshell Integration
 
-The default OpNix devshell automatically evaluates `opnix env` when an environment configuration is provided.
-
-```nix
-let
-  opnixEnvConfig = {
-    vars = [
-      { name = "API_TOKEN"; reference = "op://Homelab/DevShell API/token"; }
-      { name = "STATIC_ENV"; value = "dev"; }
-    ];
-  };
-
-  opnixEnvTokenFile =
-    let tokenPath = builtins.getEnv "OPNIX_ENV_TOKEN_FILE";
-    in if tokenPath == "" then null else tokenPath;
-in {
-  devShells.default = import ./nix/devshell.nix ({
-    inherit pkgs buildOpnix opnixEnvConfig;
-  } // pkgs.lib.optionalAttrs (opnixEnvTokenFile != null) {
-    inherit opnixEnvTokenFile;
-  });
-}
-```
+Use the [devshell example](examples/devshell-env.md) to import the shell from the pinned OpNix input, not from a local copy of its source.
 
 Runtime behaviour can be tweaked with environment variables:
 

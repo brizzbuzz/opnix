@@ -2,6 +2,40 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+These changes are on the development branch, not in v0.12.0. No next
+version or release date has been assigned. Read the
+[upgrade guide](docs/migration-guide.md) before updating.
+
+### Compatibility and security
+
+- Drop Intel macOS builds. Keep x86-64 and ARM64 Linux and Apple silicon macOS.
+  Share package and vendor metadata across the flake and overlay; update the
+  1Password Go SDK to v0.5.0.
+- Validate expanded paths, aliases and collisions before retrieval. Reject
+  unsafe destinations including hard-linked files. Replace each changed file
+  privately and atomically; retain identical files and reconcile metadata.
+  There is no batch rollback or automatic pruning.
+- Install tokens privately with `opnix token set --path FILE`. Honor nonempty
+  environment overrides in retrieval wrappers. A missing token no longer
+  ends the enclosing Home Manager activation.
+- Resolve declarative path accessors without relocating existing files.
+  Preserve configurable shell arguments and document launchd retrieval limits.
+
+### Refresh and consumer behavior
+
+- Serialize same-account refreshes with a 30-second lock wait. Apply a
+  configurable five-minute provider deadline (`--timeout 0` disables it).
+  Report redacted outcomes and support opt-in local `opnix status` snapshots.
+- Preserve provider exits 65 and 75. Surface poll and watcher failures.
+  Track accepted service requests with private atomic checkpoints and retry
+  pending changes. Fix signal dispatch and zero-attempt handling.
+- Validate shared unit policies, apply additional NixOS ordering edges and
+  support opt-in `startOnChange` for inactive consumers.
+- Exercise rotations with isolated CLI and service fixtures. Reduce repeated
+  destination checks and marker computation; see [benchmarks](docs/benchmarks.md).
+
 ## [0.12.0] - 2026-11-21
 
 ### Features
