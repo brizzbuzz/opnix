@@ -603,6 +603,7 @@ case "$1" in
     [ "$3" = "--signal=SIGHUP" ] && [ -z "$failure" ] || exit 1
     ;;
   show)
+    printf '%s\n' "$2" >> "$FAKE_SYSTEMCTL_DIR/probes"
     cat "$FAKE_SYSTEMCTL_DIR/$2.status"
     ;;
   --no-block)
