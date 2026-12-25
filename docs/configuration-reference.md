@@ -261,7 +261,11 @@ When using advanced service configuration (NixOS only), each service supports:
 #### `after`
 - **Type**: `listOf str`
 - **Default**: `["opnix-secrets.service"]`
-- **Description**: Additional systemd dependencies for this service
+- **Description**: On NixOS, order this consumer after additional units when both are scheduled. With systemd integration enabled, OpNix combines the `after` lists from all secrets and templates naming the consumer, removes duplicates and sorts the additional unit names. Even `after = []` keeps the built-in `After=` and `Wants=` for `opnix-secrets.service`.
+
+Extra entries add only `After=`. They do not start the named units or add `Wants=` or `Requires=`. Review existing lists for ordering cycles before upgrading: earlier versions ignored the extra entries.
+
+Standalone JSON accepts and validates `after`, but the CLI does not edit systemd units or wait for dependencies. Configure ordering in the consumer's unit or drop-in.
 
 Prefer ordering managed services with `After=opnix-secrets.service` and `Wants=opnix-secrets.service`. Avoid `Requires=opnix-secrets.service` unless the service must fail hard when OpNix fails; hard requirements can deadlock if OpNix triggers a restart while the managed service is ordered after `opnix-secrets.service`.
 

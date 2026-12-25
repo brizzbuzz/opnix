@@ -237,17 +237,21 @@ in {
             secrets.testSecret = {
               reference = "op://Example/Service/password";
               services.example = {};
+              services.shared.after = ["z.service" "common.target" "opnix-secrets.service"];
             };
             secrets.testFile = {
               reference = "op://Example/Document/archive.bin";
               kind = "file";
-              services = ["example"];
+              services = ["example" "listOnly"];
             };
             templates.appConfig = {
               path = "app.conf";
               content = "password=${config.services.onepassword-secrets.placeholder.testSecret}";
               services.example = {};
+              services.shared.after = ["common.target" "a.service" "a.service"];
+              services.emptyOrder.after = [];
             };
+            systemdIntegration.services = ["globalOnly" "shared"];
             systemdIntegration.polling = polling;
           };
         })
@@ -255,6 +259,13 @@ in {
     }).config;
 
   defaultPollingConfig = nixosConfig {};
+  checkOrdering = name: extra: let
+    unit = defaultPollingConfig.systemd.services.${name};
+  in
+    unit.after
+    == ["opnix-secrets.service"] ++ extra
+    && unit.wants == ["opnix-secrets.service"]
+    && unit.requires == [];
   enabledPollingConfig = nixosConfig {
     enable = true;
     interval = "45min";
@@ -264,8 +275,8 @@ in {
     assert !(defaultPollingConfig.services.onepassword-secrets.placeholder ? testFile);
     assert defaultPollingConfig.services.onepassword-secrets.placeholder.testSecret == "<OPNIX:36f0f4b6056ac4d0a4b7dbb7c94597c1d44c9d6c84dc370121deedbde5049560>";
     assert defaultPollingConfig.services.onepassword-secrets.templatePaths.appConfig == "/var/lib/opnix/secrets/app.conf";
-    assert builtins.elem "opnix-secrets.service" defaultPollingConfig.systemd.services.example.after;
-    assert builtins.elem "opnix-secrets.service" defaultPollingConfig.systemd.services.example.wants;
+    assert checkOrdering "shared" ["a.service" "common.target" "z.service"];
+    assert builtins.all (name: checkOrdering name []) ["example" "listOnly" "globalOnly" "emptyOrder"];
     # The CLI owns state creation; the wrapper must not chmod the configured parent.
     assert !(nixpkgs.lib.hasInfix defaultPollingConfig.services.onepassword-secrets.systemdIntegration.changeDetection.hashFile defaultPollingConfig.systemd.services.opnix-secrets.script);
     assert !(defaultPollingConfig.systemd.services ? opnix-secrets-poll);
@@ -286,7 +297,7 @@ in {
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "testSecret"}>' '
           any(.secrets[]; .name == "testSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
-          any(.secrets[]; .name == "testFile" and .kind == "file" and .services == ["example"]) and
+          any(.secrets[]; .name == "testFile" and .kind == "file" and .services == ["example","listOnly"]) and
           ([.secrets[], .templates[]] | map(select(.name == "testSecret" or .name == "appConfig") | .services.example) |
             all(. == {"restart":true,"signal":null,"after":["opnix-secrets.service"]})) and
           any(.templates[]; .name == "appConfig" and .path == "/var/lib/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services.example.restart == true)

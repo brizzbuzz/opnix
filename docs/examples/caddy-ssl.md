@@ -302,7 +302,9 @@ Fields:
         services = {
           caddy = {
             restart = true;
-            after = ["opnix-secrets.service"];
+            # Order after networking if scheduled, without starting it.
+            # OpNix keeps its own ordering and Wants automatically.
+            after = ["network-online.target"];
           };
           # Use the same signal on every output that notifies cert-monitor.
           # Do not also list cert-monitor in a secret or template's simple list.
