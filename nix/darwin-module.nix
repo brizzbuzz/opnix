@@ -368,7 +368,6 @@ in {
 
           # Run the secrets retrieval tool for each config file
           ${lib.concatMapStringsSep "\n" (configFile: ''
-              echo "Processing config file: ${configFile}"
               ${pkgsWithOverlay.opnix}/bin/opnix secret \
                 --token-file ${lib.escapeShellArg cfg.tokenFile} \
                 --config ${configFile} \

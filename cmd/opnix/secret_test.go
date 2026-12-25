@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,9 +32,9 @@ func (c testClient) ResolveFiles([]string) (map[string][]byte, error) {
 
 type testSystemd struct{ outputs []systemd.Output }
 
-func (m *testSystemd) ProcessOutputChanges(outputs []systemd.Output) error {
+func (m *testSystemd) ApplyOutputChanges(outputs []systemd.Output) (systemd.Outcome, error) {
 	m.outputs = outputs
-	return nil
+	return systemd.Outcome{}, nil
 }
 
 func TestSecretRunPassesProcessedOutputs(t *testing.T) {
@@ -105,14 +106,14 @@ func TestSecretProviderExitCodes(t *testing.T) {
 					if code != tc.code {
 						t.Errorf("exit code = %d, want %d", code, tc.code)
 					}
+					count := 2
 					if mode == "template" {
-						want := "ERROR: failed to resolve template sources"
-						if source == "file" {
-							want = "ERROR: failed to resolve secret sources"
-						}
-						if diagnostic != want {
-							t.Error("expected only the sanitized resolution error")
-						}
+						count++
+					}
+					class := map[int]string{1: "processing", 65: "reference", 75: "rate_limit"}[tc.code]
+					want := fmt.Sprintf("ERROR: refresh=failed failure=%s requested=%d published=0 accepted=0 pending=0 recovery=0 observation_errors=0 status_errors=0 dispatch_errors=0 save_errors=0", class, count)
+					if diagnostic != want {
+						t.Errorf("unexpected provider diagnostic: %q", diagnostic)
 					}
 				})
 			}
@@ -161,22 +162,41 @@ func runProviderFailure(t *testing.T, kind opnixerrors.ProviderErrorKind, source
 
 func runSecretDiagnostic(t *testing.T, s *secretCommand) (int, string) {
 	t.Helper()
-	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
-	if err != nil {
-		t.Fatal(err)
+	code, stdout, diagnostic := captureCommand(t, s)
+	if stdout != "" {
+		t.Error("unexpected secret command stdout")
 	}
-	original := os.Stderr
-	os.Stderr = stderr
-	defer func() { os.Stderr = original }()
-	code := run([]string{"opnix", "secret"}, []command{s})
-	if err := stderr.Close(); err != nil {
-		t.Fatal(err)
+	return code, diagnostic
+}
+
+func captureCommand(t *testing.T, cmd command) (int, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	open := func(name string) *os.File {
+		t.Helper()
+		f, err := os.CreateTemp(dir, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
 	}
-	output, err := os.ReadFile(stderr.Name())
-	if err != nil {
-		t.Fatal(err)
+	read := func(f *os.File) string {
+		t.Helper()
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
-	return code, strings.TrimSpace(string(output))
+	stderr, stdout := open("stderr"), open("stdout")
+	oldErr, oldOut := os.Stderr, os.Stdout
+	os.Stderr, os.Stdout = stderr, stdout
+	defer func() { os.Stderr, os.Stdout = oldErr, oldOut }()
+	code := run([]string{"opnix", cmd.Name()}, []command{cmd})
+	return code, read(stdout), strings.TrimSpace(read(stderr))
 }
 
 func TestSecretRunFailureDoesNotMutateOutput(t *testing.T) {

@@ -755,6 +755,17 @@ services.onepassword-secrets = {
 };
 ```
 
+### Reading refresh summaries
+
+`opnix secret` writes diagnostics to stderr, not stdout. It reports one outcome per configuration, without logging unit names, file paths, hashes, references, values or raw provider and service errors.
+
+- `requested` counts declared secrets and templates. `published` counts fully processed outputs, including unchanged files. It is not a count of writes. A link failure can leave a primary file updated but not counted.
+- `accepted` counts distinct service requests accepted with known status. `recovery` is the subset of those starts for failed or dependency-blocked units. Acceptance does not confirm completion.
+- `pending` counts known required actions that were rejected, uncertain or not attempted after an earlier dispatch error. It does not estimate work for outputs that could not be checked or services not yet planned.
+- `observation_errors`, `status_errors`, `dispatch_errors` and `save_errors` count failures reading outputs for change detection, querying units, dispatching after retries and persisting state respectively. A save failure can repeat accepted actions even when pending is zero.
+
+`refresh=partial` means the command continued after a service integration error and can exit 0. Investigate the nonzero counters and retry. `refresh=failed` includes a failure category and exits nonzero. A skipped refresh does not imply available or fresh outputs. The `env` command keeps its selected output format on stdout and reports only a count for skipped optional variables on stderr.
+
 ### What remains after a failed refresh
 
 A file on disk may contain an older value. Neither its presence nor its modification time proves that the last refresh succeeded: OpNix also leaves the modification time alone when a successful refresh finds identical content.

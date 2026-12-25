@@ -138,6 +138,9 @@ func NewHashStore(filePath string) (*HashStore, error) {
 	return store, nil
 }
 
+// ErrInvalidState is safe to report without exposing decoder input.
+var ErrInvalidState = fmt.Errorf("invalid change state; restore a trusted backup or move the file aside before retrying")
+
 func (hs *HashStore) load(info os.FileInfo) error {
 	f, err := os.Open(hs.filePath)
 	if err != nil {
@@ -153,15 +156,13 @@ func (hs *HashStore) load(info os.FileInfo) error {
 		return errors.FileOperationError("Loading hash store", hs.filePath, "Cannot read change state", err)
 	}
 	// Decoder errors (notably timestamps) may quote sensitive input.
-	invalid := errors.ConfigError("Loading hash store",
-		"Invalid change state; restore a trusted backup or move the file aside before retrying", nil)
 	var state HashStore
 	if err := json.Unmarshal(data, &state); err != nil || state.Hashes == nil {
-		return invalid
+		return ErrInvalidState
 	}
 	for path, entry := range state.Hashes {
 		if path == "" || entry.Path != path || entry.Hash == "" {
-			return invalid
+			return ErrInvalidState
 		}
 	}
 	// Even an unchanged run must secure a readable legacy store.
@@ -261,18 +262,12 @@ func (m *Manager) executeServiceAction(action ServiceAction) error {
 
 	if action.Start {
 		args = []string{"--no-block", "start", action.Name}
-		fmt.Printf("INFO: Starting service %s\n", action.Name)
 	} else if action.Signal != "" {
 		args = []string{"kill", "--kill-whom=main", "--signal=" + action.Signal, "--", action.Name}
-		fmt.Printf("INFO: Sending %s signal to service %s\n", action.Signal, action.Name)
 	} else if action.Restart {
-		// Restart service
 		args = []string{"--no-block", "try-restart", action.Name}
-		fmt.Printf("INFO: Restarting service %s\n", action.Name)
 	} else {
-		// Reload service
 		args = []string{"--no-block", "reload", action.Name}
-		fmt.Printf("INFO: Reloading service %s\n", action.Name)
 	}
 
 	// Positive maxRetries values count the initial attempt for compatibility.
@@ -280,25 +275,21 @@ func (m *Manager) executeServiceAction(action ServiceAction) error {
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if attempt > 0 {
-			fmt.Printf("INFO: Retrying service action for %s (attempt %d/%d)\n",
-				action.Name, attempt+1, maxAttempts)
+			fmt.Fprintf(os.Stderr, "WARNING: retrying service action (attempt %d/%d)\n", attempt+1, maxAttempts)
 			time.Sleep(time.Duration(attempt) * time.Second)
 		}
 
 		if m.dryRun {
-			fmt.Printf("DRY-RUN: Would execute: %s %s\n", m.systemctl, strings.Join(args, " "))
+			fmt.Fprintln(os.Stderr, "DRY-RUN: service action not dispatched")
 			return nil
 		}
 
 		execCmd := exec.Command(m.systemctl, args...)
-		output, err := execCmd.CombinedOutput()
-		if err != nil {
-			lastErr = fmt.Errorf("command failed: %v, output: %s", err, string(output))
+		if err := execCmd.Run(); err != nil {
+			lastErr = err
 			continue
 		}
 
-		// Success
-		fmt.Printf("INFO: Successfully executed service action for %s\n", action.Name)
 		return nil
 	}
 
@@ -318,21 +309,6 @@ func (m *Manager) IsServiceRunning(serviceName string) (bool, error) {
 	}
 
 	return status.ActiveState == "active", nil
-}
-
-func (m *Manager) shouldStartService(serviceName string, startOnChange bool) (bool, error) {
-	status, err := m.getServiceStatus(serviceName)
-	if err != nil {
-		return false, err
-	}
-
-	// Recovery is independent of change detection. Only an explicit opt-in
-	// on a changed output may otherwise wake an inactive unit.
-	if status.ActiveState == "failed" {
-		return true, nil
-	}
-
-	return status.ActiveState == "inactive" && (status.Result == "dependency" || startOnChange), nil
 }
 
 func (m *Manager) getServiceStatus(serviceName string) (serviceStatus, error) {

@@ -166,8 +166,8 @@ func TestCheckpointSaveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	outputs := []Output{{Name: "field", Path: path, Services: []interface{}{"app"}}}
-	if err := m.ProcessOutputChanges(outputs); err == nil {
-		t.Error("expected persistence failure")
+	if got, err := m.ApplyOutputChanges(outputs); err == nil || got != (Outcome{Accepted: 1, SaveErrors: 1}) {
+		t.Errorf("expected accepted dispatch with failed persistence, got %+v, %v", got, err)
 	}
 	if len(m.hashStore.Hashes) != 0 {
 		t.Error("failed persistence advanced in-memory state")

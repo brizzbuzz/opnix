@@ -397,7 +397,7 @@ func retryOperation[T any](attempts int, operation string, fn func() (T, error),
 			break
 		}
 
-		fmt.Fprintf(os.Stderr, "WARNING: %s attempt %d/%d failed: %v\n", operation, attempt, attempts, err)
+		fmt.Fprintf(os.Stderr, "WARNING: %s attempt %d/%d failed; retrying\n", operation, attempt, attempts)
 		retrySleep(time.Duration(attempt) * time.Second)
 	}
 

@@ -66,7 +66,7 @@ func TestTokenAvailability(t *testing.T) {
 			}
 			code, diagnostic := runSecretDiagnostic(t, s)
 			if tc.reason == "" {
-				if code != 0 || diagnostic != "" {
+				if code != 0 || !strings.HasPrefix(diagnostic, "INFO: refresh=complete requested=2 published=2 ") {
 					t.Fatal("environment override should succeed without token warnings")
 				}
 				if got, err := os.ReadFile(filepath.Join(dir, "private-field")); err != nil || string(got) != "value" {

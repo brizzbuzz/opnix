@@ -157,14 +157,9 @@ type envProcessor struct {
 	resolver secretResolver
 }
 
-type envSkippedVariable struct {
-	Name string
-	Err  error
-}
-
 type envResult struct {
 	Values  map[string]string
-	Skipped []envSkippedVariable
+	Skipped int
 }
 
 func newEnvCommand() *envCommand {
@@ -222,7 +217,7 @@ func (e *envCommand) Run() error {
 
 	resolver, err := e.buildResolver(cfg)
 	if err != nil {
-		return err
+		return refreshFailure{"environment client initialization failed", errors.ExitCode(err)}
 	}
 
 	result, err := newEnvProcessor(resolver).Process(cfg)
@@ -230,8 +225,8 @@ func (e *envCommand) Run() error {
 		return err
 	}
 
-	for _, skipped := range result.Skipped {
-		fmt.Fprintf(os.Stderr, "WARNING: Skipped optional env var %s: %v\n", skipped.Name, skipped.Err)
+	if result.Skipped > 0 {
+		fmt.Fprintf(os.Stderr, "WARNING: optional environment variables skipped=%d\n", result.Skipped)
 	}
 
 	output, err := renderOutput(result.Values, format)
@@ -294,18 +289,14 @@ func (p *envProcessor) Process(cfg *envConfig) (*envResult, error) {
 	}
 
 	result := &envResult{
-		Values:  make(map[string]string),
-		Skipped: []envSkippedVariable{},
+		Values: make(map[string]string),
 	}
 
 	for i, variable := range cfg.Vars {
 		value, err := p.resolveVariable(variable, i)
 		if err != nil {
 			if variable.Optional {
-				result.Skipped = append(result.Skipped, envSkippedVariable{
-					Name: variable.Name,
-					Err:  err,
-				})
+				result.Skipped++
 				continue
 			}
 			return nil, err
@@ -320,15 +311,7 @@ func (p *envProcessor) resolveVariable(variable envVariable, index int) (string,
 	if variable.Reference != "" {
 		value, err := p.resolver.ResolveSecret(variable.Reference)
 		if err != nil {
-			return "", errors.WrapWithSuggestions(
-				err,
-				fmt.Sprintf("Resolving secret for env var %s", variable.Name),
-				"environment variable resolution",
-				[]string{
-					fmt.Sprintf("Check that the 1Password reference '%s' exists", variable.Reference),
-					"Ensure the service account has access to the vault and item",
-				},
-			)
+			return "", refreshFailure{"environment resolution failed", errors.ExitCode(err)}
 		}
 
 		if variable.shouldTrim() {
