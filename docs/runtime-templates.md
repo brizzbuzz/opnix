@@ -91,7 +91,7 @@ NixOS and nix-darwin use `services.onepassword-secrets` instead of the Home Mana
 
 Replacement is literal, one-pass text substitution. OpNix does not parse the output or recursively expand markers contained in a secret value. It applies no format-aware escaping: quotes, backslashes, or newlines in a value can invalidate JSON, YAML, TOML, or shell syntax. Choose a format and secret values appropriate for the consuming application.
 
-On NixOS, template `services` accepts the existing list of service names or an attribute set with actions such as `restart` and `signal`. With systemd integration and change detection configured, changes to rendered template output participate in hashing and service handling. nix-darwin accepts a list of service names; Home Manager has no per-template `services` option.
+On NixOS, template `services` accepts the existing list of service names or an attribute set with actions such as `restart` and `signal`. With systemd integration and change detection configured, changes to rendered template output participate in hashing and service handling. [nix-darwin](configuration-reference.md#nix-darwin-retrieval) accepts a list for compatibility but does not notify consumers. Home Manager has no per-template `services` option.
 
 ## JSON configuration
 

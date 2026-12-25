@@ -183,7 +183,10 @@
                     key = "token";
                   };
                 };
-                defaultSecret.reference = "op://Example/Service/password";
+                defaultSecret = {
+                  reference = "op://Example/Service/password";
+                  services = ["com.example.consumer"];
+                };
                 fileSecret = {
                   reference = "op://Example/Document/archive.bin";
                   kind = "file";
@@ -233,6 +236,10 @@ in {
     assert darwinConfig.services.onepassword-secrets.templatePaths.appConfig == "/usr/local/var/opnix/secrets/app.conf";
     assert darwinConfig.services.onepassword-secrets.secrets.defaultSecret.kind == "field";
     assert darwinConfig.services.onepassword-secrets.secrets.fileSecret.kind == "file";
+    assert darwinConfig.services.onepassword-secrets.secrets.defaultSecret.services == ["com.example.consumer"];
+    assert darwinConfig.services.onepassword-secrets.templates.appConfig.services == ["com.example.app"];
+    assert builtins.attrNames darwinConfig.launchd.daemons == ["opnix-secrets"];
+    # Let nix-darwin wrap the script with its wait-for-store startup guard.
     assert darwinConfig.launchd.daemons.opnix-secrets.script != "";
     assert !(darwinConfig.launchd.daemons.opnix-secrets.serviceConfig ? ProgramArguments);
     assert darwinConfig.launchd.daemons.opnix-secrets.serviceConfig.Label == "org.nixos.opnix-secrets";
@@ -248,6 +255,8 @@ in {
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
           any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
           any(.secrets[]; .name == "fileSecret" and .kind == "file") and
+          (has("systemdIntegration") | not) and
+          all(.secrets[]; has("services") | not) and
           any(.templates[]; .name == "appConfig" and .path == "/usr/local/var/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services == ["com.example.app"])
         ' "$config_file" >/dev/null
         ${paths.check darwinConfig.services.onepassword-secrets darwinConfig.services.onepassword-secrets.outputDir}

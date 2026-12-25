@@ -24,7 +24,7 @@ See [Local refresh status](status.md) to record and inspect the last attempt and
 - **Declarative Configuration**: Define secrets directly in Nix configuration
 - **Flexible Ownership**: Per-secret user/group ownership and permissions
 - **Custom Paths**: Absolute paths, path templates, and symlink support
-- **Service Integration**: Automatic systemd/launchd service restarts on secret changes
+- **Service Integration**: NixOS can restart systemd consumers on changes. [nix-darwin](configuration-reference.md#nix-darwin-retrieval) uses launchd for retrieval only.
 - **Multi-Platform**: NixOS, nix-darwin, and Home Manager support
 - **Reliable Architecture**: systemd/launchd services with graceful error handling
 - **Security First**: Secure token management and file permissions
@@ -62,7 +62,7 @@ services.onepassword-secrets = {
     databasePassword = {
       reference = "op://Homelab/Database/password";
       owner = "postgres";
-      services = ["postgresql"];
+      services = ["postgresql"]; # NixOS only; omit on nix-darwin
     };
   };
 };
@@ -99,7 +99,7 @@ sudo nixos-rebuild switch --flake .
 | Platform | Status | Module | Use Case |
 |----------|--------|--------|----------|
 | **NixOS** | ✅ Full Support | `nixosModules.default` | System-wide secret management |
-| **nix-darwin** | ✅ Full Support | `darwinModules.default` | macOS system secret management |
+| **nix-darwin** | ✅ Retrieval | `darwinModules.default` | System secrets and templates, no consumer actions |
 | **Home Manager** | ✅ Full Support | `homeManagerModules.default` | User-specific secrets |
 
 ## Common Use Cases

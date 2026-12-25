@@ -215,9 +215,9 @@ The process needs permission to create and rename files in the target directory,
 - **Example**: `"0644"`
 
 #### `services`
-- **Type**: `either (listOf str) (attrsOf serviceOptions)`
+- **Type**: NixOS: `either (listOf str) (attrsOf serviceOptions)`; nix-darwin: `listOf str` (compatibility only)
 - **Default**: `[]`
-- **Description**: Services to manage when this secret changes
+- **Description**: On NixOS, systemd services to manage when this secret changes
 - **Notes**: Can be a simple list of service names or detailed service configuration
 
 **Simple list example:**
@@ -239,15 +239,11 @@ services = {
 };
 ```
 
-**Note**: nix-darwin only supports simple service lists (not advanced configuration):
-```nix
-# nix-darwin - simple list only
-services = ["com.example.myservice"];
-```
+On nix-darwin, neither secret nor template lists trigger actions. See [nix-darwin retrieval](#nix-darwin-retrieval).
 
 ### Service Options
 
-The same rules apply to secrets and templates. List entries use `systemdIntegration.restartOnChange` (restart when true, reload when false). In advanced declarations NixOS supplies `restart = true` by default. In standalone JSON, an omitted or null `restart` inherits `restartOnChange`, a null `signal` means no signal, and a null `after` uses the default ordering list. A null unit entry uses the defaults.
+For systemd integration, the same rules apply to secrets and templates. List entries use `systemdIntegration.restartOnChange` (restart when true, reload when false). In advanced declarations NixOS supplies `restart = true` by default. In standalone JSON, an omitted or null `restart` inherits `restartOnChange`, a null `signal` means no signal, and a null `after` uses the default ordering list. A null unit entry uses the defaults.
 
 - Within one declaration, a signal overrides `restart`, even when NixOS supplies `true`.
 - When several changed outputs name the same unit, OpNix sends one request. Restart takes precedence over reload. Repeating the same signal is fine.
@@ -685,15 +681,15 @@ services.onepassword-secrets.secrets = {
 };
 ```
 
-**nix-darwin:**
-```nix
-services.onepassword-secrets.secrets = {
-  webSslCert = {
-    reference = "op://Homelab/SSL/certificate";
-    services = ["com.example.caddy"];  # macOS service identifiers
-  };
-};
-```
+### nix-darwin retrieval
+
+The module installs one launchd job, `org.nixos.opnix-secrets`, to retrieve secrets and render templates. It uses nix-darwin's script wrapper to wait for the Nix store at startup. Activation itself only prints a notice; it does not wait for files to be ready.
+
+- `RunAtLoad = true` requests a run when the job loads. This is not periodic polling or a watch for remote changes.
+- `KeepAlive.SuccessfulExit = false` requests a retry after a nonzero exit. A missing token without an environment override is a warning and exits zero, so it does not trigger this retry. Restore the token and rerun retrieval.
+- Standard output and errors go to `/var/log/opnix-secrets.log`.
+
+**OpNix does not start, restart, reload, signal or order consumer jobs on macOS.** Both `secrets.<name>.services` and `templates.<name>.services` accept lists for compatibility. The module omits secret lists from generated JSON and retains template lists, but neither dispatches actions. Existing lists can be removed without changing retrieval. Arrange for consumers to wait for their files and reread them separately after a refresh.
 
 ### Advanced Service Integration (NixOS only)
 
@@ -714,8 +710,6 @@ services.onepassword-secrets.secrets = {
   };
 };
 ```
-
-**Note**: Advanced service configuration is only available on NixOS. nix-darwin uses simple service lists.
 
 ### Global Service Dependencies
 
