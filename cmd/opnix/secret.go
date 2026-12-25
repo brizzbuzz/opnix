@@ -11,7 +11,6 @@ import (
 	"github.com/brizzbuzz/opnix/internal/onepass"
 	"github.com/brizzbuzz/opnix/internal/secrets"
 	"github.com/brizzbuzz/opnix/internal/systemd"
-	"github.com/brizzbuzz/opnix/internal/validation"
 )
 
 const defaultTokenPath = "/etc/opnix-token"
@@ -83,7 +82,19 @@ func (s *secretCommand) Run() error {
 	// Initialize 1Password client with validation
 	client, err := s.newClient(s.tokenFile)
 	if err != nil {
-		// Error already has context from onepass.NewClient
+		if access, ok := err.(*errors.OpnixError); ok && access.Component == "authentication" {
+			reason := "token file unreadable"
+			switch {
+			case os.IsNotExist(access.Cause):
+				reason = "token file missing"
+			case s.tokenFile == "":
+				reason = "no token configured"
+			case access.Cause == nil:
+				reason = "token file empty"
+			}
+			files := secrets.InspectOutputs(cfg, s.outputDir)
+			return fmt.Errorf("refresh skipped: %s; outputs: present=%d missing=%d unknown=%d (contents and freshness not verified)", reason, files.Present, files.Missing, files.Unknown)
+		}
 		return err
 	}
 
@@ -151,14 +162,6 @@ func (s *secretCommand) validatePrerequisites() error {
 			"Configuration file does not exist",
 			err,
 		)
-	}
-
-	// Validate token file (but don't fail if missing - let graceful handling work)
-	validator := validation.NewValidator()
-	if err := validator.ValidateTokenFile(s.tokenFile); err != nil {
-		// For token errors, log a warning but don't fail
-		fmt.Fprintf(os.Stderr, "WARNING: %v\n", err)
-		fmt.Fprintf(os.Stderr, "INFO: Continuing with existing secrets if available\n")
 	}
 
 	return nil

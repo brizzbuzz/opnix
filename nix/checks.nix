@@ -185,6 +185,7 @@ in {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = hmConfig.home.activation.retrieveOpnixSecrets;
       } ''
+        source ${./check-refresh.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-hm-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
           any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
@@ -215,6 +216,7 @@ in {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = darwinConfig.launchd.daemons.opnix-secrets.script;
       } ''
+        source ${./check-refresh.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "defaultSecret"}>' '
           any(.secrets[]; .name == "defaultSecret" and .kind == "field" and .reference == "op://Example/Service/password") and
@@ -296,6 +298,7 @@ in {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = defaultPollingConfig.systemd.services.opnix-secrets.script;
       } ''
+        source ${./check-refresh.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "testSecret"}>' '
           any(.secrets[]; .name == "testSecret" and .kind == "field" and .reference == "op://Example/Service/password") and

@@ -46,8 +46,7 @@ INFO: Successfully deployed all secrets
 
 **Warning Patterns:**
 ```
-WARNING: Token file /etc/opnix-token does not exist!
-INFO: Using existing secrets, skipping updates
+WARNING: Refresh skipped: token file missing; output availability unknown
 ```
 
 **Error Patterns:**
@@ -72,10 +71,11 @@ ERROR: 1Password reference not found
 
 **Symptoms:**
 ```
-WARNING: Token file /etc/opnix-token does not exist!
-INFO: Using existing secrets, skipping updates
+WARNING: Refresh skipped: token file missing; output availability unknown
 INFO: Run 'opnix token set' to configure the token
 ```
+
+The module wrapper can exit 0 without fetching anything. Check each required output separately. Direct `opnix secret` exits 1 and reports file counts, not freshness. A nonempty `OP_SERVICE_ACCOUNT_TOKEN` overrides the token file.
 
 **Solutions:**
 
@@ -135,8 +135,7 @@ op vault list
 
 **Symptoms:**
 ```
-ERROR: Token file /etc/opnix-token is not readable!
-INFO: Check file permissions or group membership
+ERROR: Refresh skipped: token file unreadable; output availability unknown
 ```
 
 **Solutions:**
@@ -873,7 +872,7 @@ OpNix takes a long time to retrieve secrets during system activation.
    # Remove token file
    sudo rm /etc/opnix-token
    
-   # Restart OpNix service (will use existing secrets)
+   # Without another token source, this skips refresh; verify outputs separately.
    sudo systemctl restart opnix-secrets.service
    ```
 

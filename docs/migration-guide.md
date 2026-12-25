@@ -503,8 +503,7 @@ services.onepassword-secrets.secrets = {
 
 ```bash
 # V1 handles missing tokens gracefully
-WARNING: Token file /etc/opnix-token does not exist!
-INFO: Using existing secrets, skipping updates
+WARNING: Refresh skipped: token file missing; output availability unknown
 INFO: Run 'opnix token set' to configure the token
 ```
 

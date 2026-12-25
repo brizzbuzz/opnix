@@ -50,6 +50,16 @@ This NixOS example assumes a local helper that reads a credential file and sets 
 
 After a successful run the unit becomes inactive. A later token change starts it again, even if an operator stopped it. To react to rendered content instead, set `templates.<name>.services.reconcile.startOnChange = true` and point `LoadCredential` at the template path. A successful dispatch means systemd accepted the request; check the unit result separately.
 
+### Check a skipped refresh
+
+If the service reports `Refresh skipped: token file missing; output availability unknown`, check a required path without printing its contents:
+
+```bash
+sudo test -f /var/lib/opnix/secrets/appToken
+```
+
+Exit 0 from this check means a regular file exists, not that its value is current. Restore token access, rerun the refresh and confirm it completed.
+
 ### Common Patterns
 
 #### Basic Secret Declaration
