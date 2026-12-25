@@ -97,12 +97,63 @@ func canonicalDestination(path string) (string, error) {
 	}
 }
 
+// destinationIndex records both output slots and directories needed by
+// earlier outputs. Paths are clean and absolute, so only component boundaries
+// can identify ancestors (for example, "app" is not an ancestor of "apple").
+type destinationIndex struct {
+	files   map[string]bool
+	parents map[string]bool
+}
+
+func (idx destinationIndex) reserve(candidates []string) error {
+	// Compare both spellings with prior outputs, not with each other.
+	for _, path := range candidates {
+		if idx.files[path] || idx.parents[path] {
+			return fmt.Errorf("conflicting output paths")
+		}
+	}
+	for _, path := range candidates {
+		// A known directory already has all its ancestors indexed.
+		for parent := filepath.Dir(path); !idx.parents[parent]; parent = filepath.Dir(parent) {
+			if idx.files[parent] {
+				return fmt.Errorf("conflicting output paths")
+			}
+			idx.parents[parent] = true
+		}
+	}
+	for _, path := range candidates {
+		idx.files[path] = true
+	}
+	return nil
+}
+
+// Resolve protected locations once per preflight, never across refreshes.
+// Reserve the literal path, the resolved parent and any final symlink target.
+func protectedPrefixes() []string {
+	literal := []string{
+		"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/dev", "/proc", "/sys",
+		"/etc/passwd", "/etc/shadow", "/etc/group",
+	}
+	prefixes := literal
+	for _, prefix := range literal {
+		parentResolved, err := canonicalDestination(prefix)
+		if err == nil && parentResolved != prefix {
+			prefixes = append(prefixes, parentResolved)
+		}
+		if target, err := filepath.EvalSymlinks(prefix); err == nil && target != prefix && target != parentResolved {
+			prefixes = append(prefixes, target)
+		}
+	}
+	return prefixes
+}
+
 func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 	result := &preparedOutputs{
 		secrets:   make([]preparedOutput, len(cfg.Secrets)),
 		templates: make([]preparedOutput, len(cfg.Templates)),
 	}
-	var paths []string
+	paths := destinationIndex{files: make(map[string]bool), parents: make(map[string]bool)}
+	prefixes := protectedPrefixes()
 	add := func(path string) error {
 		if strings.Contains(path, "..") {
 			return fmt.Errorf("unsafe output path")
@@ -120,28 +171,13 @@ func (p *Processor) prepare(cfg *config.Config) (*preparedOutputs, error) {
 			candidates = append(candidates, canonical)
 		}
 		for _, candidate := range candidates {
-			for _, prefix := range []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/boot", "/dev", "/proc", "/sys", "/etc/passwd", "/etc/shadow", "/etc/group"} {
+			for _, prefix := range prefixes {
 				if strings.HasPrefix(path, prefix) || strings.HasPrefix(candidate, prefix) {
 					return fmt.Errorf("unsafe output path %q", candidate)
 				}
-				resolvedPrefix, err := canonicalDestination(prefix)
-				if err == nil && strings.HasPrefix(candidate, resolvedPrefix) {
-					return fmt.Errorf("unsafe output path %q", candidate)
-				}
-				if resolvedPrefix, err := filepath.EvalSymlinks(prefix); err == nil && strings.HasPrefix(candidate, resolvedPrefix) {
-					return fmt.Errorf("unsafe output path %q", candidate)
-				}
-			}
-			// A managed link can replace a parent in the configured path even
-			// when the resolved file lives in a different directory.
-			for _, previous := range paths {
-				if candidate == previous || strings.HasPrefix(candidate, previous+string(os.PathSeparator)) || strings.HasPrefix(previous, candidate+string(os.PathSeparator)) {
-					return fmt.Errorf("conflicting output paths")
-				}
 			}
 		}
-		paths = append(paths, candidates...)
-		return nil
+		return paths.reserve(candidates)
 	}
 	for i, s := range cfg.Secrets {
 		path, err := p.resolveSecretPathWithTemplate(s, fmt.Sprintf("secret[%d]", i))

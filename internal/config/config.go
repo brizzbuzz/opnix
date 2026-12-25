@@ -216,6 +216,8 @@ func (c *Config) Validate() error {
 	if err := validator.ValidateConfigStruct(c.convertToValidationSecrets()); err != nil {
 		return err
 	}
+	type fileMarker struct{ name, marker string }
+	var fileMarkers []fileMarker
 	declarations := make(ServiceDeclarations)
 	names := map[string]bool{}
 	for i, s := range c.Secrets {
@@ -227,6 +229,9 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("duplicate secret name %q", s.Name)
 			}
 			names[s.Name] = true
+			if len(c.Templates) > 0 && s.Kind == SecretKindFile {
+				fileMarkers = append(fileMarkers, fileMarker{s.Name, Placeholder(s.Name)})
+			}
 		}
 	}
 	templates := map[string]bool{}
@@ -244,9 +249,9 @@ func (c *Config) Validate() error {
 		if err := validator.ValidateTemplate(t.Path, t.Owner, t.Group, t.Mode); err != nil {
 			return err
 		}
-		for _, s := range c.Secrets {
-			if s.Name != "" && s.Kind == SecretKindFile && strings.Contains(t.Content, Placeholder(s.Name)) {
-				return fmt.Errorf("template %q references file secret %q", t.Name, s.Name)
+		for _, file := range fileMarkers {
+			if strings.Contains(t.Content, file.marker) {
+				return fmt.Errorf("template %q references file secret %q", t.Name, file.name)
 			}
 		}
 	}

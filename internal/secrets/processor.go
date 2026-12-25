@@ -112,7 +112,7 @@ func (p Processor) ProcessContext(ctx context.Context, cfg *config.Config) (*Pro
 			return nil, wrapResolutionError(err)
 		}
 	}
-	values := make(map[string]string)
+	values := make(config.TemplateValues)
 	for i, secret := range cfg.Secrets {
 		if secret.Kind == config.SecretKindFile {
 			data, ok := resolvedFiles[secret.Reference]
@@ -126,13 +126,13 @@ func (p Processor) ProcessContext(ctx context.Context, cfg *config.Config) (*Pro
 				return nil, fmt.Errorf("missing resolved field source")
 			}
 			prepared.secrets[i].content = []byte(value)
-			if secret.Name != "" {
-				values[secret.Name] = value
+			if len(cfg.Templates) > 0 && secret.Name != "" {
+				values.Set(secret.Name, value)
 			}
 		}
 	}
 	for i, template := range cfg.Templates {
-		content, err := config.RenderTemplate(template.Content, values)
+		content, err := values.Render(template.Content)
 		if err != nil {
 			return nil, fmt.Errorf("rendering template %q: %w", template.Name, err)
 		}
