@@ -80,6 +80,10 @@ services.onepassword-secrets = {
 - **Description**: Computed paths for declarative secrets (automatically populated)
 - **Notes**: Values are runtime file paths, not secret values. OpNix creates the files during activation or service execution, after Nix evaluation has finished.
 
+Use `secretPaths.<key>` directly. NixOS and nix-darwin now include `outputDir` for relative paths; Home Manager resolves them under `home.homeDirectory` (the activation user's `$HOME`). Absolute paths stay absolute. Accessors describe the configured file, not a symlink's target.
+
+**Upgrade:** remove any manual `outputDir` prefix or second variable substitution around an accessor. The generated JSON and file locations have not changed. For example, with `path = "db/password";`, replace `"${cfg.outputDir}/${cfg.secretPaths.dbPassword}"` with `cfg.secretPaths.dbPassword`.
+
 Use these paths only with consumers that read files at runtime. Do not pass an
 OpNix path to `builtins.readFile`: pure evaluation cannot access the mutable
 runtime file, and embedding its contents in evaluated configuration could copy
@@ -292,13 +296,14 @@ window rather than repeated systemd starts.
 ### Path Template Configuration
 
 #### `pathTemplate`
-- **Type**: `str`
-- **Default**: `""`
-- **Description**: Template for generating secret paths with variable substitution
-- **Variables**: `{service}`, `{environment}`, `{name}`, custom variables from `secrets.<name>.variables`
-- **Example**: `"/etc/secrets/{service}/{environment}/{name}"`
 
-OpNix expands `{variable}` in a secret's `path`, using `pathTemplate` only when the path in the input JSON is empty or omitted. A nonempty path supplied by a module takes precedence. Secret-specific variables override defaults, including in nested values. For example, with `service = "web"` and `dir = "{service}/tls"`, the path `{dir}/{service}.key` becomes `web/tls/web.key`.
+NixOS only, string or `null` (default). Declarative secrets select paths as follows:
+
+- Omitted or `null` path: use the secret key under `outputDir`, even with a template configured. This preserves existing deployments.
+- `path = "";`: explicitly use `pathTemplate`. This can move the output. Check the new accessor, update consumers, refresh and verify the new file before retiring the old one. OpNix does not remove the old file.
+- Nonempty path: expand that path instead. In standalone JSON an omitted or empty path uses the template, since there is no Nix key fallback.
+
+Supply every placeholder, including `{name}`, via `variables` or `defaults`; the secret key is not an implicit variable. nix-darwin supports per-secret variables in explicit paths. Home Manager uses literal paths without variable substitution. Secret-specific variables override defaults, including in nested values. For example, with `service = "web"` and `dir = "{service}/tls"`, the path `{dir}/{service}.key` becomes `web/tls/web.key`.
 
 Use braces only for complete, nonempty variable names. Missing names, cycles, malformed placeholders and traversal (`..`) fail validation before retrieval or writes. Each path allows up to 256 substitutions (including repeated and nested references) and 4096 expanded bytes before joining the output directory. Filesystem limits may be lower. Flatten nested values if you exceed the substitution limit.
 
@@ -744,7 +749,9 @@ services.onepassword-secrets = {
       reference = "op://Homelab/Database/password";
       variables = {
         service = "postgresql";
+        name = "databasePassword";
       };
+      path = ""; # Opt in; omit to keep outputDir/databasePassword.
       # Results in: /etc/secrets/postgresql/prod/databasePassword
     };
   };

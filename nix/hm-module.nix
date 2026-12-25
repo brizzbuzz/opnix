@@ -5,6 +5,10 @@
   ...
 }: let
   cfg = config.programs.onepassword-secrets;
+  paths = import ./secret-paths.nix {
+    inherit lib;
+    outputDir = config.home.homeDirectory;
+  };
 
   resolveHomeSecretPath = name: secret: let
     secretPath =
@@ -207,18 +211,10 @@ in {
         then lib.mapAttrs (name: template: resolveHomeSecretPath name template) cfg.templates
         else {};
     }
-    # Always define secretPaths to prevent evaluation errors (fixes GitHub issue)
     {
       programs.onepassword-secrets.secretPaths =
-        if cfg.enable && cfg.secrets != {}
-        then
-          lib.mapAttrs (
-            name: secret: let
-              secretPath = resolveHomeSecretPath name secret;
-            in
-              secretPath
-          )
-          (validateSecretKeys cfg.secrets)
+        if cfg.enable
+        then lib.mapAttrs paths.destination (validateSecretKeys cfg.secrets)
         else {};
     }
 
@@ -239,10 +235,7 @@ in {
             secrets =
               lib.mapAttrsToList (name: secret: {
                 inherit name;
-                path =
-                  if secret.path != null
-                  then secret.path
-                  else name;
+                path = paths.input name secret;
                 reference = secret.reference;
                 kind = secret.kind;
                 owner = secret.owner;
