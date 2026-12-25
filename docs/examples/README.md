@@ -271,8 +271,8 @@ Each example demonstrates one or more best practices:
 | Example | NixOS | nix-darwin | Home Manager |
 |---------|-------|------------|--------------|
 | Basic Setup | ✅ | ✅ | ✅ |
-| Web Services | ✅ | ✅ | ❌ |
-| Databases | ✅ | ✅ | ❌ |
+| Web Services | ✅ | ⚠️ | ❌ |
+| Databases | ✅ | ⚠️ | ❌ |
 | Development | ✅ | ✅ | ✅ |
 | Multi-User | ✅ | ✅ | ✅ |
 
@@ -280,6 +280,8 @@ Legend:
 - ✅ Supported and documented
 - ❌ Not applicable for this platform
 - ⚠️ Partial support or platform-specific limitations
+
+On nix-darwin, use the file paths in consumer configuration but omit `services = ["caddy"];` and similar lists. [launchd runs OpNix](../configuration-reference.md#nix-darwin-retrieval) to write files. Configure Caddy or PostgreSQL reloads separately.
 
 ## Need Help?
 

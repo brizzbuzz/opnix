@@ -92,7 +92,7 @@ services.onepassword-secrets = {
       path = "/etc/ssl/certs/app.pem";
       owner = "caddy";
       mode = "0644";
-      services = ["caddy"];
+      services = ["caddy"]; # NixOS only; omit on nix-darwin
     };
   };
 };
@@ -260,7 +260,7 @@ that has already been deleted. See
 
 ### macOS (nix-darwin)
 
-- Uses **launchd services** for secret management
+- [launchd runs retrieval](configuration-reference.md#nix-darwin-retrieval), not consumer restarts. Configure consumers to reread changed files separately.
 - Secrets stored in `/usr/local/var/opnix/secrets/` by default
 - Requires explicit group ID configuration (`groupId` option)
 - Users must be added to the `onepassword-secrets` group

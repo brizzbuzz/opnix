@@ -10,6 +10,16 @@
     inherit (cfg) outputDir;
   };
 
+  servicesOption = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    default = [];
+    description = ''
+      Accepted for compatibility only. On nix-darwin, launchd runs OpNix
+      retrieval but OpNix does not start, restart, reload or signal consumers.
+      Leave this list empty and configure consumer reloads separately.
+    '';
+  };
+
   # Validate that secret keys use proper Nix variable naming (camelCase)
   # Valid: databasePassword, sslCert, myApiKey
   # Invalid: "database/password", "ssl-cert", "my_api_key"
@@ -149,12 +159,7 @@ in {
             };
           };
 
-          services = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [];
-            description = "List of services to restart when this secret changes (macOS services)";
-            example = ["com.example.myservice"];
-          };
+          services = servicesOption;
         };
       });
       default = {};
@@ -200,11 +205,7 @@ in {
             default = "0600";
           };
 
-          services = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [];
-            description = "Services to manage when this template changes";
-          };
+          services = servicesOption;
         };
       });
       default = {};

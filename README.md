@@ -5,7 +5,7 @@ Secure 1Password secrets integration for NixOS, nix-darwin, and Home Manager.
 ## Features
 
 - **Declarative Secrets**: Define secrets directly in Nix configuration
-- **Service Integration**: Automatic systemd/launchd service restarts on secret changes
+- **Service Integration**: NixOS can restart systemd consumers on changes. [nix-darwin](docs/configuration-reference.md#nix-darwin-retrieval) uses launchd for retrieval only.
 - **Multi-Platform**: Full support for NixOS, nix-darwin, and Home Manager
 - **Secure**: Uses 1Password service accounts with proper file permissions
 - **Reliable**: systemd services ensure secrets are available without breaking system boot
@@ -61,7 +61,7 @@ services.onepassword-secrets = {
     databasePassword = {
       reference = "op://Homelab/Database/password";
       owner = "postgres";
-      services = ["postgresql"];
+      services = ["postgresql"]; # NixOS only; omit on nix-darwin
     };
   };
 };
