@@ -458,6 +458,12 @@ in {
         ++ (lib.optional hasDeclarativeSecrets declarativeConfigFile)
       );
 
+      retrieve = configFile: ''
+        ${pkgsWithOverlay.opnix}/bin/opnix secret \
+          --token-file ${lib.escapeShellArg cfg.tokenFile} \
+          --config ${lib.escapeShellArg configFile} \
+          --output ${lib.escapeShellArg cfg.outputDir}'';
+
       processSecretsScript = ''
         # Ensure output directory exists with correct permissions
         mkdir -p ${cfg.outputDir}
@@ -469,18 +475,12 @@ in {
           group = opnixGroup;
         }}
 
-        # Run the secrets retrieval tool for each config file
-        ${lib.concatMapStringsSep "\n" (configFile: ''
-            ${pkgsWithOverlay.opnix}/bin/opnix secret \
-              --token-file ${lib.escapeShellArg cfg.tokenFile} \
-              --config ${configFile} \
-              --output ${cfg.outputDir}
-          '')
-          allConfigFiles}
-
+        ${lib.concatMapStringsSep "\n" retrieve allConfigFiles}
       '';
 
       pollSecretsScript = ''
+        # Stop on the first error so the EXIT trap sees the failing status.
+        set -e
         ${lib.optionalString cfg.systemdIntegration.changeDetection.enable ''
           watcher_was_active=false
           if ${pkgs.systemd}/bin/systemctl is-active --quiet opnix-secrets-watcher.path; then
@@ -607,20 +607,16 @@ in {
                 };
 
                 script = ''
-                  echo "OpNix secrets changed, triggering service restart evaluation..."
-
-                  # Re-run opnix to process changes and handle service restarts
-                  # The change detection logic is handled in the Go code
+                  # Keep processing independent configs, but report the first failure.
+                  first_failure=0
                   ${lib.concatMapStringsSep "\n" (configFile: ''
-                      echo "Re-processing config file for service changes: ${configFile}"
-                      ${pkgsWithOverlay.opnix}/bin/opnix secret \
-                        --token-file ${cfg.tokenFile} \
-                        --config ${configFile} \
-                        --output ${cfg.outputDir} || true
+                      ${retrieve configFile} || {
+                        result=$?
+                        if [ "$first_failure" -eq 0 ]; then first_failure=$result; fi
+                      }
                     '')
                     allConfigFiles}
-
-                  echo "OpNix service restart evaluation completed"
+                  exit "$first_failure"
                 '';
               };
             };

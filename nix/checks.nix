@@ -255,6 +255,7 @@ in {
               services.shared.after = ["common.target" "a.service" "a.service"];
               services.emptyOrder.after = [];
             };
+            configFiles = nixpkgs.lib.optional (polling.enable or false) (pkgs.writeText "poll-fixture.json" "{}");
             systemdIntegration.services = ["globalOnly" "shared"];
             systemdIntegration.polling = polling;
           };
@@ -289,16 +290,18 @@ in {
     assert defaultPollingConfig.services.onepassword-secrets.secrets.testFile.kind == "file";
     assert enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig.Type == "oneshot";
     assert !(enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig ? RemainAfterExit);
-    assert nixpkgs.lib.hasInfix "systemctl stop opnix-secrets-watcher.path" enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
-    assert nixpkgs.lib.hasInfix "trap restore_watcher EXIT" enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
+    assert enabledPollingConfig.systemd.paths.opnix-secrets-watcher.pathConfig.Unit == "opnix-secrets-restart.service";
     assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.OnActiveSec == "45min";
     assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.OnUnitActiveSec == "45min";
     assert enabledPollingConfig.systemd.timers.opnix-secrets-poll.timerConfig.Unit == "opnix-secrets-poll.service";
       pkgs.runCommand "opnix-module-evaluation" {
         nativeBuildInputs = [pkgs.jq];
         moduleScript = defaultPollingConfig.systemd.services.opnix-secrets.script;
+        pollScript = enabledPollingConfig.systemd.services.opnix-secrets-poll.script;
+        watcherScript = enabledPollingConfig.systemd.services.opnix-secrets-restart.script;
       } ''
         source ${./check-refresh.sh}
+        source ${./check-polling.sh}
         config_file=$(printf '%s\n' "$moduleScript" | grep -o '/nix/store/[^ ]*-opnix-declarative-secrets.json' | head -n1)
         jq -e --arg marker '<OPNIX:${builtins.hashString "sha256" "testSecret"}>' '
           any(.secrets[]; .name == "testSecret" and .kind == "field" and .reference == "op://Example/Service/password") and

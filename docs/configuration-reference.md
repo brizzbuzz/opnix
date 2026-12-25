@@ -396,9 +396,19 @@ The normal boot-time `opnix-secrets.service` still retrieves secrets immediately
 Polling uses a separate repeatable oneshot and the existing content hashes, so
 unchanged values do not restart managed services. Failed polls are recorded in
 journald and are retried at the next configured interval rather than in a tight
-loop. The local path watcher is suspended during each poll and restored when it
-finishes, preventing OpNix's own file operations from scheduling a duplicate
-retrieval.
+loop. A poll stops the local path watcher only if it was active. After a successful
+stop, the poll attempts to restore it on exit, including after a missing-token
+skip or a retrieval error. An inactive watcher stays inactive.
+
+Polling stops at the first failed configuration. If restoration also fails, the
+poll logs the restoration error and keeps the retrieval exit code. A restoration
+failure alone makes the poll fail. Check the watcher before relying on local
+notifications again.
+
+The watcher-triggered `opnix-secrets-restart.service` tries each configuration
+once and now returns the first nonzero retrieval status instead of reporting
+success. Suspending the watcher during a poll reduces duplicate retrievals; it
+does not cancel a job already queued or prevent overlapping manual refreshes.
 
 #### `errorHandling`
 - **Type**: `errorHandlingOptions`
