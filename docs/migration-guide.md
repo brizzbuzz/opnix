@@ -1,9 +1,8 @@
 # Upgrading OpNix
 
-## From v0.12.0 to the development branch
+## From v0.12.0 to v0.13.0
 
-These changes are in the checkout, **not** in the published v0.12.0 binary.
-Review the [changelog](../CHANGELOG.md#unreleased) and pin the module and CLI
+Review the [changelog](../CHANGELOG.md) and pin the module and CLI
 together. Do not mix wrappers that pass `--timeout` with an older binary.
 Check for manual package overrides, especially on NixOS where the module
 installs a low-priority copy.
