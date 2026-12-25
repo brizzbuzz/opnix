@@ -259,7 +259,7 @@ When using advanced service configuration (NixOS only), each service supports:
 
 **This can start a deliberately stopped service.** An inactive unit with a successful result does not opt in automatically. All secret and template declarations for the unit must agree; a simple list counts as false. Mixed settings fail before publication.
 
-With change detection enabled, unchanged outputs do not trigger this start. A rejected request stays pending for retry; acceptance does not prove the job succeeded. Without change detection, each refresh counts as a change. Failed and dependency-blocked units still receive recovery starts even without changes.
+With change detection enabled, unchanged outputs do not trigger this start. A rejected request stays pending for retry; acceptance does not prove the job succeeded. Without change detection, each refresh counts as a change. OpNix checks each distinct consumer once per run, in unit name order, unless an earlier error stops processing. Failed and dependency-blocked units still receive recovery starts even without changes.
 
 #### `signal`
 - **Type**: `nullOr str`
