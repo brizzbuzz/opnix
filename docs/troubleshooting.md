@@ -1,303 +1,106 @@
-# Troubleshooting Guide
+# Troubleshooting OpNix
 
-This guide helps you diagnose and resolve common issues with OpNix across all supported platforms (NixOS, nix-darwin, and Home Manager).
+## First checks
 
-## Table of Contents
+Identify the invoking account and configuration. Check the latest **attempt**,
+not just the service's active state. Never print tokens, output contents, raw
+configuration, hashes or environment dumps in a support request.
 
-- [General Troubleshooting](#general-troubleshooting)
-- [Token and Authentication Issues](#token-and-authentication-issues)
-- [Permission and Access Issues](#permission-and-access-issues)
-- [Service Integration Issues](#service-integration-issues)
-- [Network and Connectivity Issues](#network-and-connectivity-issues)
-- [Configuration Issues](#configuration-issues)
-- [Platform-Specific Issues](#platform-specific-issues)
-- [Performance Issues](#performance-issues)
-- [Emergency Procedures](#emergency-procedures)
+| Platform | Where to look |
+| --- | --- |
+| NixOS | `systemctl status opnix-secrets.service` and `sudo journalctl -u opnix-secrets.service -n 50`. A successful oneshot may remain active after exit. |
+| nix-darwin | `sudo launchctl print system/org.nixos.opnix-secrets` and `/var/log/opnix-secrets.log`. An idle job after successful retrieval is normal. |
+| Home Manager | Read activation stderr. A later activation step can succeed despite a skipped refresh. |
+| CLI | Read stderr and the exit status. With recording enabled, use `opnix status --status-dir DIR --format json --max-age 24h` as the same account. |
 
-## General Troubleshooting
+The [snapshot](status.md) is not a live health probe. A readable stale or
+failed report exits zero. `never` means no recorded attempt. Module wrappers
+do not enable it. A recording warning may leave an older snapshot.
 
-### First Steps
+## Interpret the result
 
-When encountering issues with OpNix, always start with these basic checks:
+| Symptom | Next step |
+| --- | --- |
+| Missing token / skipped | Check the configured path and account. No retrieval took place. Wrappers can exit 0; direct CLI exits 1. |
+| Exit 65 / `failure=reference` | Check vault access, reference spelling, encoding, section and field versus file kind. Resolve ambiguous titles with IDs. Restore a retired field if an older generation still needs it. |
+| Exit 75 / `failure=rate_limit` | Wait for the provider reset window. Do not loop manual restarts. |
+| `failure=lock_timeout` | Another refresh held the same account's lock for 30 seconds. Wait and retry. Never unlink the lock to unblock a process. |
+| `failure=lock` | Check account home or system lock directory ownership, permissions and filesystem locking support. See [lock paths](configuration-reference.md#concurrent-refreshes-and-timeouts). |
+| `failure=timeout` | Check provider connectivity, DNS, proxy configuration and batch size. Retry with a larger budget if appropriate. Late provider results are discarded. |
+| `failure=configuration` or `processing` | Check input JSON, path expansions, ownership, aliases, conflicting unit policies and template markers. Inspect private diagnostics locally. |
+| `failure=publication` | Some outputs may have changed. Fix permissions, space or link conflicts; rerun the full configuration before reloading consumers. |
+| `refresh=partial` or `failure=systemd` | Files may already be current. Inspect counters, unit health and change state, then retry. Partial can exit zero. |
+| `refresh=complete` but stale application | Verify the configured path, latest attempt and application state. A nonblocking request can be accepted but fail later. |
 
-```bash
-# 1. Check OpNix service status
-sudo systemctl status opnix-secrets.service
+On NixOS the boot service excludes exits 65 and 75 from automatic restarts.
+Other failures use a 15-minute restart delay and a limit of two starts per
+hour. A poll waits for its next interval. Check the timer and watcher separately:
 
-# 2. View recent logs
-sudo journalctl -u opnix-secrets.service --since "1 hour ago"
-
-# 3. Check configuration syntax
-nix-instantiate --eval --strict -E 'with import <nixpkgs> {}; (import ./configuration.nix { inherit pkgs; }).services.onepassword-secrets'
-
-# 4. Verify token file exists and is readable
-ls -la /etc/opnix-token
-sudo cat /etc/opnix-token | wc -c  # Should be > 0
+```sh
+systemctl status opnix-secrets-poll.timer opnix-secrets-watcher.path
+sudo journalctl -u opnix-secrets-poll.service -u opnix-secrets-restart.service -n 50
 ```
 
-### Common Log Patterns
+A watcher restoration failure can leave it inactive. Confirm it was enabled
+and active before the poll. The watcher observes local directory changes,
+not remote rotations. On macOS launchd retries nonzero exits, not a
+missing-token skip. See [platform refresh commands](getting-started.md#4-refresh-and-verify).
 
-**Successful Operation:**
-```
-INFO: refresh=complete requested=3 published=3 accepted=1 pending=0 recovery=0 observation_errors=0 status_errors=0 dispatch_errors=0 save_errors=0
-```
+## Token or authentication failures
 
-**Warning Patterns:**
-```
-WARNING: Refresh skipped: token file missing; output availability unknown
-```
+A nonempty `OP_SERVICE_ACCOUNT_TOKEN` in the process overrides the file. Check
+whether an override is set without printing it. Check the file as the account
+that runs retrieval, not as the downstream consumer:
 
-**Error Patterns:**
-```
-ERROR: refresh=failed failure=publication requested=3 published=1 accepted=0 pending=0 recovery=0 observation_errors=0 status_errors=0 dispatch_errors=0 save_errors=0
-```
-
-A publication failure can leave mixed versions. Check output directory permissions and retry the whole configuration. For `failure=reference` (65), check references and account access. For `failure=rate_limit` (75), wait for the reset window. For `failure=systemd_init`, check systemctl availability and access to the change state.
-
-### Quick Fixes Checklist
-
-- [ ] Token file exists and has correct permissions
-- [ ] Network connectivity to 1Password servers
-- [ ] 1Password service account has vault access
-- [ ] Secret references are correctly formatted
-- [ ] Target directories exist and are writable
-- [ ] Services have correct user/group ownership
-
-## Token and Authentication Issues
-
-### Issue: Token File Not Found
-
-**Symptoms:**
-```
-WARNING: Refresh skipped: token file missing; output availability unknown
-INFO: Run 'opnix token set' to configure the token
+```sh
+# System token
+sudo test -s /etc/opnix-token
+sudo ls -ld /etc/opnix-token
+# Private token, if configured
+test -r "$HOME/.config/opnix/token" && test -s "$HOME/.config/opnix/token"
 ```
 
-The module wrapper can exit 0 without fetching anything. Check each required output separately. Direct `opnix secret` exits 1 and reports file counts, not freshness. A nonempty `OP_SERVICE_ACCOUNT_TOKEN` overrides the token file.
+Empty or unreadable files are errors. Verify the account has access to the
+required vault and is not revoked. Use `sudo opnix token set` for the system
+default or `opnix token set --path "$HOME/.config/opnix/token"` for a private
+user file. Avoid terminal recording. If credentials were exposed, revoke or
+rotate them, review access and rotate affected downstream secrets. Removing
+the local file alone does not revoke access.
 
-**Solutions:**
+## Missing, stale or inaccessible outputs
 
-1. **Set up the token:**
-   ```bash
-   sudo opnix token set
-   ```
+Retrieval and rendering failures leave previous files in place; a first run may
+leave none. Later write failures can leave mixed versions. Unchanged content
+can retain its mtime. Removed declarations do not prune files or managed links.
 
-2. **Verify token file location:**
-   ```bash
-   ls -la /etc/opnix-token
-   # Should show: -rw-r----- 1 root onepassword-secrets
-   ```
+- Check the actual `secretPaths` or `templatePaths` destination. For standalone
+  JSON, confirm `--output` and the working directory. Check the consumer's
+  runtime namespace, including service sandbox restrictions.
+- Inspect parent traversal permissions and file ownership without displaying
+  contents, e.g. `sudo -u caddy test -r /var/lib/opnix/secrets/caddy/site.key`.
+  The writer needs directory create and rename access. Fix declarations rather
+  than recursively changing modes or granting access to the provider token.
+- Resolve dangling symlinks, hard-link aliases, special files and overlapping
+  paths. See the [upgrade guide](migration-guide.md) before relocating outputs.
+- Fix the cause and retry the whole configuration. Check every required file
+  and the application separately. Never assume automatic rollback.
 
-3. **Check configuration for custom token path:**
-   ```nix
-   services.onepassword-secrets = {
-     tokenFile = "/custom/path/to/token";  # Check this path
-   };
-   ```
+## Service integration
 
-### Issue: Authentication Failed
+On NixOS inspect `systemctl show app.service -p After -p Wants -p ActiveState -p Result`
+and the unit journal. Check for cycles in additional ordering edges.
+`After` and `Wants` order the attempt, not successful file creation. Global
+service lists only affect ordering. Declare change actions on the relevant
+output, and ensure the application supports the chosen reload or signal.
 
-**Symptoms:**
-```
-ERROR: Authentication failed
-INFO: Token may be expired or invalid
-ERROR: failed to authenticate with 1Password
-```
-
-**Diagnosis:**
-```bash
-# Test token manually with 1Password CLI
-export OP_SERVICE_ACCOUNT_TOKEN="$(sudo cat /etc/opnix-token)"
-op account list
-op vault list
-```
-
-**Solutions:**
-
-1. **Regenerate service account token:**
-   - Go to 1Password Developer Console
-   - Regenerate token for your service account
-   - Update token: `sudo opnix token set`
-
-2. **Verify service account permissions:**
-   - Check vault access in 1Password console
-   - Ensure service account has read access to required vaults
-
-3. **Check token format:**
-   ```bash
-   # Token should be a single line without extra whitespace
-   sudo cat /etc/opnix-token | hexdump -C | head -5
-   ```
-
-### Issue: Token Permissions
-
-**Symptoms:**
-```
-ERROR: Refresh skipped: token file unreadable; output availability unknown
-```
-
-**Solutions:**
-
-1. **Fix token permissions:**
-   ```bash
-   sudo chmod 640 /etc/opnix-token
-   sudo chown root:onepassword-secrets /etc/opnix-token
-   ```
-
-2. **Check group membership:**
-   ```bash
-   # Verify group exists
-   getent group onepassword-secrets
-   
-   # Check user membership (for Home Manager)
-   groups $(whoami)
-   ```
-
-3. **Add user to group (if needed):**
-   ```bash
-   sudo usermod -a -G onepassword-secrets $(whoami)
-   # Logout and login again for group changes to take effect
-   ```
-
-## Permission and Access Issues
-
-### Issue: Cannot Write Secret File
-
-**Symptoms:**
-```
-ERROR: Cannot write secret file
-Secret: ssl/cert
-Target: /etc/ssl/certs/app.pem
-Issue: Permission denied - OpNix cannot write to /etc/ssl/certs/
-```
-
-**Solutions:**
-
-1. **Create parent directories:**
-   ```bash
-   sudo mkdir -p /etc/ssl/certs
-   sudo chmod 755 /etc/ssl/certs
-   ```
-
-2. **Check directory ownership:**
-   ```bash
-   ls -la /etc/ssl/
-   # Ensure parent directory is writable by root
-   ```
-
-3. **Verify OpNix service user:**
-   ```bash
-   systemctl show opnix-secrets.service -p User -p Group
-   ```
-
-### Issue: Secret File Not Accessible to Service
-
-**Symptoms:**
-```
-# Service logs show permission denied when accessing secrets
-ERROR: Could not read certificate file /var/lib/opnix/secrets/ssl/cert.pem
-```
-
-**Diagnosis:**
-```bash
-# Check secret file permissions
-ls -la /var/lib/opnix/secrets/ssl/cert.pem
-
-# Check service user
-systemctl show caddy.service -p User -p Group
-
-# Test access as service user
-sudo -u caddy cat /var/lib/opnix/secrets/ssl/cert.pem
-```
-
-**Solutions:**
-
-1. **Fix secret ownership:**
-   ```nix
-   services.onepassword-secrets.secrets.sslCert = {
-     reference = "op://Vault/SSL/cert";
-     owner = "caddy";
-     group = "caddy";
-     mode = "0644";
-   };
-   ```
-
-2. **Use group access:**
-   ```nix
-   services.onepassword-secrets.secrets.sslCert = {
-     reference = "op://Vault/SSL/cert";
-     owner = "root";
-     group = "ssl-cert";
-     mode = "0640";
-   };
-   
-   # Add service user to group
-   users.users.caddy.extraGroups = [ "ssl-cert" ];
-   ```
-
-### Issue: Home Manager Permission Problems
-
-**Symptoms:**
-```
-ERROR: Cannot access system token at /etc/opnix-token
-INFO: Make sure the system token can be accessed by your user
-```
-
-**Solutions:**
-
-1. **Add user to onepassword-secrets group:**
-   ```bash
-   sudo usermod -a -G onepassword-secrets $(whoami)
-   newgrp onepassword-secrets  # Activate group immediately
-   ```
-
-2. **Use user-specific token:**
-   ```nix
-   programs.onepassword-secrets = {
-     tokenFile = "${config.home.homeDirectory}/.config/opnix/token";
-   };
-   ```
-
-3. **Set up user token:**
-   ```bash
-   mkdir -p ~/.config/opnix
-   opnix token set --path ~/.config/opnix/token
-   chmod 600 ~/.config/opnix/token
-   ```
-
-## Service Integration Issues
-
-### Issue: Services Don't Wait for Secrets
-
-**Symptoms:**
-```
-# Service fails to start because secrets aren't available yet
-ERROR: Certificate file not found: /var/lib/opnix/secrets/ssl/cert.pem
-```
-
-**Solutions:**
-
-1. **Enable systemd integration:**
-   ```nix
-   services.onepassword-secrets.systemdIntegration = {
-     enable = true;
-     services = ["caddy" "postgresql"];
-   };
-   ```
-
-2. **Manual service dependencies:**
-   ```nix
-   systemd.services.caddy = {
-     after = [ "opnix-secrets.service" ];
-     wants = [ "opnix-secrets.service" ];
-   };
-   ```
-
-3. **Verify dependencies were applied:**
-   ```bash
-   systemctl show caddy.service -p After -p Wants
-   # Should include opnix-secrets.service
-   ```
+Normally stopped units stay stopped unless `startOnChange` is enabled. Failed
+or dependency-blocked units can receive a recovery start with unchanged files.
+Check [summary counters](configuration-reference.md#reading-refresh-summaries):
+failed probes, rejected dispatch or a failed save can cause repeat requests.
+A subsequent refresh, not a background queue, performs retries. If dispatch
+was accepted but the application failed later, investigate the application
+before requesting another action. nix-darwin and Home Manager do not manage
+consumer jobs.
 
 ### Issue: Invalid Change State
 
@@ -308,645 +111,9 @@ If OpNix reports `failure=invalid_change_state`, it could not load the configure
 3. For corrupt state, keep a protected copy and restore a trusted, current backup with mode `0600`. If no reliable backup exists, move the corrupt file aside so the configured path is absent, not an empty file or a dangling link. **A fresh history treats all tracked outputs as changed** and can trigger service actions.
 4. Retry the refresh, verify the affected services have loaded the intended values, then resume scheduling.
 
-### Issue: Services Don't Restart on Secret Changes
-
-**Symptoms:**
-Services continue using old secrets after OpNix updates them.
-
-**Solutions:**
-
-1. **Enable restart on change:**
-   ```nix
-   services.onepassword-secrets.secrets.sslCert = {
-     reference = "op://Vault/SSL/cert";
-     services = ["caddy"];  # Will restart caddy when cert changes
-   };
-   ```
-
-2. **Advanced service control:**
-   ```nix
-   services.onepassword-secrets.secrets.configFile = {
-     reference = "op://Vault/Config/file";
-     services = {
-       myservice = {
-         restart = false;
-         signal = "SIGHUP";  # Send reload signal instead
-       };
-     };
-   };
-   ```
-
-3. **Enable change detection:**
-   ```nix
-   services.onepassword-secrets.systemdIntegration = {
-     enable = true;
-     changeDetection.enable = true;
-     restartOnChange = true;
-   };
-   ```
-
-### Issue: Circular Dependencies
-
-**Symptoms:**
-```
-ERROR: Found dependency loop involving opnix-secrets.service
-```
-
-**Solutions:**
-
-1. **Review service dependencies:**
-   ```bash
-   systemctl list-dependencies opnix-secrets.service
-   systemctl list-dependencies --reverse opnix-secrets.service
-   ```
-
-2. **Avoid making OpNix depend on services that need secrets:**
-   ```nix
-   # Don't do this:
-   systemd.services.opnix-secrets = {
-     after = [ "postgresql.service" ];  # Creates circular dependency
-   };
-   ```
-
-3. **Use proper service ordering:**
-    ```nix
-    # Instead, make services depend on OpNix:
-    services.onepassword-secrets.systemdIntegration = {
-      enable = true;
-      services = ["postgresql"];
-    };
-    ```
-
-4. **Avoid hard requirements from managed services:**
-   ```nix
-   # Prefer this:
-   systemd.services.postgresql = {
-     after = [ "opnix-secrets.service" ];
-     wants = [ "opnix-secrets.service" ];
-   };
-
-   # Avoid this unless PostgreSQL must fail hard when OpNix fails:
-   systemd.services.postgresql.requires = [ "opnix-secrets.service" ];
-   ```
-
-   `Requires=opnix-secrets.service` can deadlock during OpNix-triggered restarts: the managed service waits for `opnix-secrets.service` to finish while OpNix is waiting for the managed service action to complete.
-
-## Network and Connectivity Issues
-
-### Issue: Cannot Connect to 1Password
-
-**Symptoms:**
-```
-ERROR: failed to connect to 1Password servers
-ERROR: network unreachable
-```
-
-**Diagnosis:**
-```bash
-# Test basic connectivity
-curl -I https://my.1password.com/api/v1/ping
-
-# Check DNS resolution
-nslookup my.1password.com
-
-# Test with 1Password CLI
-op account list
-```
-
-**Solutions:**
-
-1. **Check firewall rules:**
-   ```bash
-   # Ensure outbound HTTPS (443) is allowed
-   sudo ufw status
-   sudo iptables -L OUTPUT
-   ```
-
-2. **Check proxy settings:**
-   ```bash
-   echo $https_proxy
-   echo $HTTPS_PROXY
-   
-   # If using proxy, configure for OpNix service
-   systemd.services.opnix-secrets.environment = {
-     https_proxy = "http://proxy.example.com:8080";
-   };
-   ```
-
-3. **DNS issues:**
-   ```bash
-   # Check DNS configuration
-   cat /etc/resolv.conf
-   
-   # Test with different DNS
-   nslookup my.1password.com 8.8.8.8
-   ```
-
-### Issue: Timeout Connecting to 1Password
-
-**Symptoms:**
-```
-ERROR: timeout connecting to 1Password API
-ERROR: request timeout after 30 seconds
-```
-
-**Solutions:**
-
-1. **Check network latency:**
-   ```bash
-   ping my.1password.com
-   traceroute my.1password.com
-   ```
-
-2. **Increase timeout (if supported):**
-   ```bash
-   # Check if timeout options are available
-   opnix secret --help | grep -i timeout
-   ```
-
-Changing `systemdIntegration.errorHandling.maxRetries` will not help with 1Password timeouts. It controls systemd actions only.
-
-### Issue: 1Password Rate Limit Exceeded
-
-**Symptoms:**
-
-- OpNix reports that the 1Password rate limit was exceeded.
-- `opnix-secrets.service` exits with status `75`.
-- systemd does not automatically restart the service.
-
-Exit status `75` is deliberately included in `RestartPreventExitStatus`. Retrying
-immediately would consume more provider capacity and can exhaust the service's
-systemd start limit without resolving the failure.
-
-Wait for the 1Password rate limit to clear, then retry once:
-
-```bash
-sudo systemctl restart opnix-secrets.service
-sudo systemctl status opnix-secrets.service
-```
-
-If the service remains rate-limited, wait for the next reset window rather than
-looping manual restarts. Existing secret files remain available because OpNix
-resolves all references before updating them.
-
-## Configuration Issues
-
-### Issue: Invalid 1Password Reference
-
-**Symptoms:**
-```
-ERROR: 1Password reference not found
-Secret: api/key
-Reference: op://Vault/Missing-Item/field
-Issue: Item 'Missing-Item' not found in vault 'Vault'
-```
-
-**Diagnosis:**
-```bash
-# Test reference with 1Password CLI
-export OP_SERVICE_ACCOUNT_TOKEN="$(sudo cat /etc/opnix-token)"
-op item get "Missing-Item" --vault "Vault"
-
-# List available items
-op item list --vault "Vault"
-```
-
-**Solutions:**
-
-1. **Verify item exists:**
-   ```bash
-   op item list --vault "Vault" | grep -i "missing"
-   ```
-
-2. **Check exact item name:**
-   ```bash
-   # Item names are case-sensitive
-   op item get "missing-item" --vault "Vault"  # Try lowercase
-   op item get "Missing Item" --vault "Vault"  # Try with spaces
-   ```
-
-3. **Verify vault access:**
-   ```bash
-   # List accessible vaults
-   op vault list
-   
-   # Check service account permissions in 1Password console
-   ```
-
-### Issue: Rollback Generation References a Retired Field
-
-**Symptoms:**
-
-- `opnix-secrets.service` fails after activating an older NixOS generation.
-- The journal reports a missing reference and systemd records exit code `65`.
-- The same reference worked when that generation was originally deployed.
-
-Each generation stores its OpNix configuration and `op://` references, but not
-the corresponding secret values. If a field was later renamed or deleted in
-1Password, the older generation cannot resolve it.
-
-**Recovery:**
-
-1. Review the service log to identify the missing reference:
-   ```bash
-   sudo journalctl -u opnix-secrets.service -n 50
-   ```
-   The full `op://` reference is logged. Treat its vault, item, and field names
-   as sensitive metadata and redact them before sharing logs.
-2. Restore the retired field in 1Password at its previous vault, item, and field
-   path. Do not place the secret value in the Nix configuration or Nix store.
-3. Retry secret materialization:
-   ```bash
-   sudo systemctl restart opnix-secrets.service
-   sudo systemctl status opnix-secrets.service
-   ```
-4. Keep the restored field until the affected generation is no longer retained
-   as a rollback target.
-
-A missing reference stops this configuration before publication. Existing files
-may be stale and missing files stay absent. Wait for a successful refresh before
-restarting dependent services. For filesystem errors and retired paths, see
-[what remains after a failed refresh](./configuration-reference.md#what-remains-after-a-failed-refresh).
-
-See [Secret Reference Migrations and Rollback Safety](./migration-guide.md#secret-reference-migrations-and-rollback-safety)
-for the preventive deployment procedure.
-
-### Issue: Configuration Validation Errors
-
-**Symptoms:**
-```
-ERROR: Invalid configuration
-Secret: database/password
-Issue: User 'nonexistent-user' does not exist
-```
-
-**Solutions:**
-
-1. **Create missing users:**
-   ```nix
-   users.users.nonexistent-user = {
-     isSystemUser = true;
-     group = "nonexistent-user";
-   };
-   users.groups.nonexistent-user = {};
-   ```
-
-2. **Fix configuration:**
-   ```nix
-   services.onepassword-secrets.secrets.databasePassword = {
-     reference = "op://Vault/DB/password";
-     owner = "postgres";  # Use existing user
-     group = "postgres";
-   };
-   ```
-
-3. **Validate before applying:**
-   ```bash
-   # Check user exists
-   getent passwd postgres
-   getent group postgres
-   ```
-
-### Issue: Path Conflicts
-
-**Symptoms:**
-```
-ERROR: Multiple secrets configured for the same path
-Path: /etc/ssl/certs/app.pem
-Secrets: ssl/cert, ssl/certificate
-```
-
-**Solutions:**
-
-1. **Use different paths:**
-   ```nix
-   services.onepassword-secrets.secrets = {
-     sslCert = {
-       reference = "op://Vault/SSL/cert";
-       path = "/etc/ssl/certs/app-cert.pem";
-     };
-     sslCertificate = {
-       reference = "op://Vault/SSL/fullchain";
-       path = "/etc/ssl/certs/app-fullchain.pem";
-     };
-   };
-   ```
-
-2. **Use symlinks:**
-   ```nix
-   services.onepassword-secrets.secrets.sslCert = {
-     reference = "op://Vault/SSL/cert";
-     path = "/etc/ssl/certs/app.pem";
-     symlinks = [
-       "/etc/ssl/certs/legacy.pem"
-       "/opt/service/ssl/cert.pem"
-     ];
-   };
-   ```
-
-## Platform-Specific Issues
-
-### NixOS Issues
-
-#### Issue: systemd Service Not Starting
-
-**Symptoms:**
-```
-● opnix-secrets.service - OpNix Secret Management
-   Loaded: loaded
-   Active: failed (Result: exit-code)
-```
-
-**Solutions:**
-
-1. **Check service logs:**
-   ```bash
-   journalctl -u opnix-secrets.service -f
-   ```
-
-2. **Check service definition:**
-   ```bash
-   systemctl cat opnix-secrets.service
-   ```
-
-3. **Manual service test:**
-   ```bash
-   sudo systemctl start opnix-secrets.service
-   sudo systemctl status opnix-secrets.service
-   ```
-
-### nix-darwin Issues
-
-#### Issue: launchd Service Problems
-
-**Symptoms:**
-```
-# Service not running on macOS
-sudo launchctl list | grep opnix
-# No output
-```
-
-**Solutions:**
-
-1. **Check launchd service:**
-   ```bash
-   sudo launchctl list org.nixos.opnix-secrets
-   sudo launchctl print system/org.nixos.opnix-secrets
-   ```
-
-2. **Check service logs:**
-   ```bash
-   tail -f /var/log/opnix-secrets.log
-   ```
-
-3. **Restart service:**
-   ```bash
-   sudo launchctl unload /Library/LaunchDaemons/org.nixos.opnix-secrets.plist
-   sudo launchctl load /Library/LaunchDaemons/org.nixos.opnix-secrets.plist
-   ```
-
-#### Issue: Group Permission Problems
-
-**Symptoms:**
-```
-ERROR: User not in onepassword-secrets group
-```
-
-**Solutions:**
-
-1. **Check group exists:**
-   ```bash
-   dscl . read /Groups/onepassword-secrets
-   ```
-
-2. **Verify group ID:**
-   ```bash
-   dscl . list /Groups PrimaryGroupID | grep onepassword-secrets
-   ```
-
-3. **Fix group configuration:**
-   ```nix
-   services.onepassword-secrets = {
-     groupId = 601;  # Use different unused GID
-     users = ["yourusername"];
-   };
-   ```
-
-### Home Manager Issues
-
-#### Issue: Secrets Not Deployed to Home Directory
-
-**Symptoms:**
-Home Manager activation completes but secrets aren't in expected locations.
-
-**Solutions:**
-
-1. **Check Home Manager logs:**
-   ```bash
-   journalctl --user -u home-manager-yourusername.service
-   ```
-
-2. **Verify configuration:**
-   ```nix
-   programs.onepassword-secrets.secrets.sshKey = {
-      reference = "op://Personal/SSH/key";
-      path = ".ssh/id_rsa";  # Relative paths resolve under the home directory
-    };
-   ```
-
-3. **Check activation output:**
-   ```bash
-   home-manager switch --verbose
-   ```
-
-## Performance Issues
-
-### Issue: Slow Secret Retrieval
-
-**Symptoms:**
-OpNix takes a long time to retrieve secrets during system activation.
-
-**Solutions:**
-
-1. **Enable change detection:**
-   ```nix
-   services.onepassword-secrets.systemdIntegration = {
-     changeDetection.enable = true;
-   };
-   ```
-
-2. **Optimize configuration:**
-   ```nix
-   # Group related secrets in single config files
-   services.onepassword-secrets = {
-     configFiles = [ ./all-secrets.json ];  # Better than many small files
-   };
-   ```
-
-3. **Monitor performance:**
-   ```bash
-   # Time secret retrieval
-   time sudo systemctl restart opnix-secrets.service
-   
-   # Check service timing
-   systemctl show opnix-secrets.service -p ExecMainStartTimestamp -p ExecMainExitTimestamp
-   ```
-
-### Issue: High Memory Usage
-
-**Solutions:**
-
-1. **Monitor memory usage:**
-   ```bash
-   systemctl show opnix-secrets.service -p MemoryCurrent
-   ```
-
-2. **Limit memory if needed:**
-   ```nix
-   systemd.services.opnix-secrets = {
-     serviceConfig = {
-       MemoryMax = "100M";
-     };
-   };
-   ```
-
-## Emergency Procedures
-
-### Emergency: System Won't Boot
-
-**OpNix V1 should never cause boot failures**, but if you suspect it's related:
-
-1. **Boot from rescue media** or previous generation:
-   ```bash
-   # At GRUB menu, select previous generation
-   # Or boot from NixOS installation media
-   ```
-
-2. **Disable OpNix temporarily:**
-   ```bash
-   # Mount your system
-   mount /dev/sdaX /mnt
-   
-   # Edit configuration to disable OpNix
-   nano /mnt/etc/nixos/configuration.nix
-   # Comment out or set: services.onepassword-secrets.enable = false;
-   
-   # Rebuild
-   nixos-rebuild switch --root /mnt
-   ```
-
-3. **Fix configuration and re-enable:**
-   ```bash
-   # After fixing the issue, re-enable OpNix
-   services.onepassword-secrets.enable = true;
-   ```
-
-### Emergency: All Secrets Inaccessible
-
-1. **Check if files exist:**
-   ```bash
-   ls -la /var/lib/opnix/secrets/
-   ```
-
-2. **Restore from backup:**
-   ```bash
-   # If you have backups
-   sudo cp -r /backup/opnix/secrets/* /var/lib/opnix/secrets/
-   sudo chown -R root:onepassword-secrets /var/lib/opnix/secrets/
-   sudo chmod -R 640 /var/lib/opnix/secrets/
-   ```
-
-3. **Retry secret retrieval:**
-   ```bash
-   sudo systemctl restart opnix-secrets.service
-   ```
-
-   Retrieval does not require deleting change state. If the state file is corrupt, follow [the recovery procedure](#issue-invalid-change-state).
-
-### Emergency: Token Compromised
-
-1. **Immediate actions:**
-   ```bash
-   # Remove token file
-   sudo rm /etc/opnix-token
-   
-   # Without another token source, this skips refresh; verify outputs separately.
-   sudo systemctl restart opnix-secrets.service
-   ```
-
-2. **Regenerate token in 1Password console**
-
-3. **Update token:**
-   ```bash
-   sudo opnix token set
-   ```
-
-## Getting Additional Help
-
-### Gathering Debug Information
-
-When reporting issues, include:
-
-```bash
-#!/bin/bash
-# OpNix Debug Information Collection Script
-
-echo "=== OpNix Debug Information ==="
-echo "Date: $(date)"
-echo "Hostname: $(hostname)"
-echo "OS: $(uname -a)"
-echo
-
-echo "=== OpNix Service Status ==="
-systemctl status opnix-secrets.service
-echo
-
-echo "=== Recent Logs ==="
-journalctl -u opnix-secrets.service --since "1 hour ago" --no-pager
-echo
-
-echo "=== Configuration ==="
-nix-instantiate --eval --strict -E 'with import <nixpkgs> {}; (import ./configuration.nix { inherit pkgs; }).services.onepassword-secrets' 2>/dev/null || echo "Could not evaluate configuration"
-echo
-
-echo "=== Token File ==="
-ls -la /etc/opnix-token 2>/dev/null || echo "Token file not found"
-echo
-
-echo "=== Secret Files ==="
-if [ -d /var/lib/opnix/secrets ]; then
-  find /var/lib/opnix/secrets -type f -exec ls -la {} \;
-else
-  echo "Secret directory not found"
-fi
-echo
-
-echo "=== Network Connectivity ==="
-curl -I https://my.1password.com/api/v1/ping 2>&1 | head -5
-echo
-
-echo "=== 1Password CLI Test ==="
-if command -v op >/dev/null; then
-  op account list 2>&1 | head -5
-else
-  echo "1Password CLI not available"
-fi
-echo
-
-echo "=== End Debug Information ==="
-```
-
-### Community Support
-
-- **GitHub Issues**: [Report bugs and ask questions](https://github.com/brizzbuzz/opnix/issues)
-- **Documentation**: Check the full documentation in the `docs/` directory
-- **Examples**: Review configuration examples for similar setups
-
-### Professional Support
-
-For production environments requiring guaranteed support:
-- Consider commercial 1Password support
-- Engage with NixOS professional services
-- Consider infrastructure consulting services
-
-Remember to never share actual tokens, secrets, or sensitive configuration details when seeking help. Always sanitize debug information before sharing publicly.
+## Reporting a problem
+
+Include the package revision, platform, invocation type, exit code, sanitized
+summary counters and a minimal reproduction with synthetic references. Review
+logs locally and redact sensitive identifiers. For problems after reverting a
+generation, see [reference migrations](migration-guide.md#secret-reference-migrations-and-rollback-safety).
