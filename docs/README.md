@@ -17,6 +17,8 @@ OpNix provides seamless integration between 1Password and Nix-based systems for 
 ╰────────────────────────────────────────────╯
 ```
 
+See [Local refresh status](status.md) to record and inspect the last attempt and last successful refresh without contacting 1Password.
+
 ## Key Features
 
 - **Declarative Configuration**: Define secrets directly in Nix configuration
