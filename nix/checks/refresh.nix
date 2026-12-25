@@ -4,12 +4,14 @@
     set -eu
     test "$1 $2 $3 $4 $5 $6" = "secret --token-file ./fixture-token --config ./fixture.json --output"
     test "$7" = "$expectedOutput"
+    test "$8 $9" = "--timeout 5m"
     echo called >> calls
   '';
   wrapper = name: options: let
     scripts = import ../refresh-scripts.nix ({
         inherit lib opnix;
         tokenFile = "./fixture-token";
+        timeout = "5m";
         configFiles = ["./fixture.json"];
       }
       // options);

@@ -257,6 +257,10 @@ in {
               services.emptyOrder.after = [];
             };
             systemdIntegration.services = ["globalOnly" "shared"];
+            timeout =
+              if polling.enable or false
+              then "10m"
+              else "5m";
             systemdIntegration.polling = polling;
           };
         })
@@ -288,6 +292,7 @@ in {
     assert !(defaultPollingConfig.systemd.timers ? opnix-secrets-poll);
     assert defaultPollingConfig.services.onepassword-secrets.secrets.testSecret.kind == "field";
     assert defaultPollingConfig.services.onepassword-secrets.secrets.testFile.kind == "file";
+    assert builtins.all (name: nixpkgs.lib.hasInfix "--timeout 10m" enabledPollingConfig.systemd.services.${name}.script) ["opnix-secrets" "opnix-secrets-poll" "opnix-secrets-restart"];
     assert enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig.Type == "oneshot";
     assert !(enabledPollingConfig.systemd.services.opnix-secrets-poll.serviceConfig ? RemainAfterExit);
     assert enabledPollingConfig.systemd.paths.opnix-secrets-watcher.pathConfig.Unit == "opnix-secrets-restart.service";

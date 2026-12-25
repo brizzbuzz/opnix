@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/1password/onepassword-sdk-go"
@@ -123,17 +124,71 @@ func TestGetToken(t *testing.T) {
 	})
 }
 
+func TestProviderBudgetAcrossCalls(t *testing.T) {
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "synthetic")
+	original := newSDKClient
+	t.Cleanup(func() { newSDKClient = original })
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		checkContext := func(got context.Context) {
+			t.Helper()
+			if got != ctx {
+				t.Fatal("SDK operation did not receive the refresh context")
+			}
+		}
+		newSDKClient = func(got context.Context, _ string) (sdkAPIs, error) {
+			checkContext(got)
+			<-time.After(time.Second)
+			return sdkAPIs{
+				secrets: fakeSecretsAPI{resolve: func(got context.Context, _ string) (string, error) {
+					checkContext(got)
+					<-time.After(time.Second)
+					return "fixture", nil
+				}},
+				vaults: fakeVaultsAPI{list: func(got context.Context, _ ...onepassword.VaultListParams) ([]onepassword.VaultOverview, error) {
+					checkContext(got)
+					<-got.Done()
+					return nil, got.Err()
+				}},
+			}, nil
+		}
+		client, err := NewClientContext(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.ResolveSecrets(ctx, []string{"op://Example/Service/password"}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.ResolveFiles(ctx, []string{"op://Example/Service/file"})
+		if !stderrors.Is(err, context.DeadlineExceeded) || time.Since(start) != 3*time.Second {
+			t.Fatalf("expected a single provider deadline, got %v", err)
+		}
+	})
+}
+
+func TestCancellationDuringRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		attempts := 0
+		_, err := retryOperation(ctx, 3, "test", func() (int, error) {
+			attempts++
+			return 0, stderrors.New("transient")
+		})
+		if !stderrors.Is(err, context.DeadlineExceeded) || attempts != 1 || time.Since(start) != 500*time.Millisecond {
+			t.Fatalf("retry did not stop at deadline: attempts=%d, err=%v", attempts, err)
+		}
+	})
+}
+
 func TestNewClientRetriesTransientInitializationFailures(t *testing.T) {
 	originalNewSDKClient := newSDKClient
-	originalRetrySleep := retrySleep
-	t.Cleanup(func() {
-		newSDKClient = originalNewSDKClient
-		retrySleep = originalRetrySleep
-	})
+	t.Cleanup(func() { newSDKClient = originalNewSDKClient })
 
 	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "ops_test_token")
-	retrySleep = func(_ time.Duration) {}
-
 	attempts := 0
 	newSDKClient = func(_ context.Context, token string) (sdkAPIs, error) {
 		attempts++
@@ -154,7 +209,8 @@ func TestNewClientRetriesTransientInitializationFailures(t *testing.T) {
 	}
 	original := os.Stderr
 	os.Stderr = log
-	client, err := NewClient("")
+	var client *Client
+	synctest.Test(t, func(t *testing.T) { client, err = NewClient("") })
 	os.Stderr = original
 	if err != nil {
 		t.Fatalf("expected client initialization to succeed after retries: %v", err)
@@ -198,7 +254,7 @@ func TestResolveSecretsBatchesFields(t *testing.T) {
 		}},
 	}
 
-	got, err := client.ResolveSecrets(refs)
+	got, err := client.ResolveSecrets(t.Context(), refs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,13 +264,6 @@ func TestResolveSecretsBatchesFields(t *testing.T) {
 }
 
 func TestResolveSecretRetriesTransientFailures(t *testing.T) {
-	originalRetrySleep := retrySleep
-	t.Cleanup(func() {
-		retrySleep = originalRetrySleep
-	})
-
-	retrySleep = func(_ time.Duration) {}
-
 	attempts := 0
 	client := &Client{
 		secrets: fakeSecretsAPI{resolve: func(_ context.Context, reference string) (string, error) {
@@ -229,7 +278,9 @@ func TestResolveSecretRetriesTransientFailures(t *testing.T) {
 		}},
 	}
 
-	secret, err := client.ResolveSecret("op://vault/item/field")
+	var secret string
+	var err error
+	synctest.Test(t, func(t *testing.T) { secret, err = client.ResolveSecret("op://vault/item/field") })
 	if err != nil {
 		t.Fatalf("expected secret resolution to succeed after retries: %v", err)
 	}
@@ -244,13 +295,6 @@ func TestResolveSecretRetriesTransientFailures(t *testing.T) {
 }
 
 func TestResolveSecretDoesNotRetryMissingReference(t *testing.T) {
-	originalRetrySleep := retrySleep
-	t.Cleanup(func() {
-		retrySleep = originalRetrySleep
-	})
-
-	retrySleep = func(_ time.Duration) {}
-
 	attempts := 0
 	client := &Client{
 		secrets: fakeSecretsAPI{resolveAll: func(_ context.Context, references []string) (onepassword.ResolveAllResponse, error) {
@@ -371,7 +415,7 @@ func TestResolveFilesReadsDocumentsAndAttachments(t *testing.T) {
 				}},
 			}
 
-			resolved, err := client.ResolveFiles([]string{tt.reference})
+			resolved, err := client.ResolveFiles(t.Context(), []string{tt.reference})
 			if err != nil {
 				t.Fatalf("Failed to resolve file: %v", err)
 			}
@@ -387,7 +431,7 @@ func TestResolveFilesClassifiesSelectorFailures(t *testing.T) {
 		client := &Client{vaults: fakeVaultsAPI{list: func(context.Context, ...onepassword.VaultListParams) ([]onepassword.VaultOverview, error) {
 			return []onepassword.VaultOverview{{ID: "one", Title: "Shared"}, {ID: "two", Title: "Shared"}}, nil
 		}}}
-		_, err := client.ResolveFiles([]string{"op://Shared/Item/file.bin"})
+		_, err := client.ResolveFiles(t.Context(), []string{"op://Shared/Item/file.bin"})
 		if err == nil || opnixerrors.ExitCode(err) != opnixerrors.ExitCodeMissingReference {
 			t.Fatalf("Expected ambiguous reference exit %d, got %v", opnixerrors.ExitCodeMissingReference, err)
 		}
@@ -399,7 +443,7 @@ func TestResolveFilesClassifiesSelectorFailures(t *testing.T) {
 			attempts++
 			return nil, &onepassword.RateLimitExceededError{}
 		}}}
-		_, err := client.ResolveFiles([]string{"op://Vault/Item/file.bin"})
+		_, err := client.ResolveFiles(t.Context(), []string{"op://Vault/Item/file.bin"})
 		if err == nil || opnixerrors.ExitCode(err) != opnixerrors.ExitCodeRateLimited {
 			t.Fatalf("Expected rate-limit exit %d, got %v", opnixerrors.ExitCodeRateLimited, err)
 		}
@@ -422,7 +466,7 @@ func TestResolveFilesClassifiesSelectorFailures(t *testing.T) {
 				},
 			},
 		}
-		_, err := client.ResolveFiles([]string{"op://Vault/Item/missing.bin"})
+		_, err := client.ResolveFiles(t.Context(), []string{"op://Vault/Item/missing.bin"})
 		if err == nil || opnixerrors.ExitCode(err) != opnixerrors.ExitCodeMissingReference {
 			t.Fatalf("Expected missing reference exit %d, got %v", opnixerrors.ExitCodeMissingReference, err)
 		}
@@ -432,7 +476,7 @@ func TestResolveFilesClassifiesSelectorFailures(t *testing.T) {
 		client := &Client{vaults: fakeVaultsAPI{list: func(context.Context, ...onepassword.VaultListParams) ([]onepassword.VaultOverview, error) {
 			return nil, nil
 		}}}
-		_, err := client.ResolveFiles([]string{"op://Vault/Item/Section/nested/file.bin"})
+		_, err := client.ResolveFiles(t.Context(), []string{"op://Vault/Item/Section/nested/file.bin"})
 		if err == nil || opnixerrors.ExitCode(err) != opnixerrors.ExitCodeMissingReference {
 			t.Fatalf("Expected invalid reference exit %d, got %v", opnixerrors.ExitCodeMissingReference, err)
 		}
@@ -482,7 +526,7 @@ func TestResolveFilesSectionSelection(t *testing.T) {
 					return []byte{0, 255, 128}, nil
 				}},
 			}
-			got, err := client.ResolveFiles([]string{tt.reference})
+			got, err := client.ResolveFiles(t.Context(), []string{tt.reference})
 			if tt.wantKind == "" {
 				if err != nil || string(got[tt.reference]) != string([]byte{0, 255, 128}) {
 					t.Fatalf("unexpected result %v, error %v", got, err)

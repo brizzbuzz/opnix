@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"context"
 	stderrors "errors"
 	"fmt"
 	"os"
@@ -12,8 +13,8 @@ import (
 )
 
 type SecretClient interface {
-	ResolveSecrets(references []string) (map[string]string, error)
-	ResolveFiles(references []string) (map[string][]byte, error)
+	ResolveSecrets(ctx context.Context, references []string) (map[string]string, error)
+	ResolveFiles(ctx context.Context, references []string) (map[string][]byte, error)
 }
 
 type ProcessResult struct {
@@ -53,6 +54,11 @@ func NewProcessorWithConfig(client SecretClient, outputDir, pathTemplate string,
 
 // Process uses a per-run copy so configuration overrides cannot leak into later runs.
 func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
+	return p.ProcessContext(context.Background(), cfg)
+}
+
+// ProcessContext bounds retrieval, not publication or service dispatch.
+func (p Processor) ProcessContext(ctx context.Context, cfg *config.Config) (*ProcessResult, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("configuration is nil")
 	}
@@ -74,11 +80,17 @@ func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 		return nil, err
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	fieldReferences, fileReferences := uniqueReferencesByKind(cfg.Secrets)
 	resolvedSecrets := make(map[string]string, len(fieldReferences))
 	if len(fieldReferences) > 0 {
 		var err error
-		resolvedSecrets, err = p.client.ResolveSecrets(fieldReferences)
+		resolvedSecrets, err = p.client.ResolveSecrets(ctx, fieldReferences)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
 			if len(cfg.Templates) > 0 {
 				return nil, redactedResolutionError{"failed to resolve template sources", errors.ExitCode(err)}
@@ -89,7 +101,10 @@ func (p Processor) Process(cfg *config.Config) (*ProcessResult, error) {
 	resolvedFiles := make(map[string][]byte, len(fileReferences))
 	if len(fileReferences) > 0 {
 		var err error
-		resolvedFiles, err = p.client.ResolveFiles(fileReferences)
+		resolvedFiles, err = p.client.ResolveFiles(ctx, fileReferences)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
 			if len(cfg.Templates) > 0 {
 				return nil, redactedResolutionError{"failed to resolve secret sources", errors.ExitCode(err)}

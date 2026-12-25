@@ -13,7 +13,7 @@ opnix status --status-dir "$HOME/.local/state/opnix/app" --format json --max-age
 - The directory identifies the scope. Use a dedicated location under trusted parents, separate from tokens, outputs, managed links and systemd change state. Do not share it across configurations or concurrent writers.
 - Only `secret --status-dir` writes a record. Missing directories are created with mode `0700`. The scope directory must be private and owned by the invoking user. The only retained file is `refresh.json`, an owner-only regular file replaced atomically. Symlinks at either final location and multiply linked records are refused.
 - Keep one snapshot indefinitely, not a history. It contains a version, UTC completion times, outcome and pending count. It contains no paths, unit names, provider references, digests, tokens or error text. Remove the record to forget the scope. Stop passing the option to stop recording.
-- A recording failure warns without changing the refresh exit code or silently resetting corrupt history. A crash or failed save can leave an older snapshot. Only completed invocations using the option are recorded; existing module wrappers and skips before the CLI runs are not tracked.
+- A recording failure warns without changing the refresh exit code or silently resetting corrupt history. A crash or failed save can leave an older snapshot. Only invocations using the option that acquired the [refresh lock](configuration-reference.md#concurrent-refreshes-and-timeouts) and finished are recorded. Lock failures, existing module wrappers and skips before the CLI runs are not tracked.
 
 ## Interpreting status
 

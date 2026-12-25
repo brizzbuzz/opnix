@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -20,13 +21,20 @@ type testClient struct {
 	onResolve    func()
 }
 
-func (c testClient) ResolveSecrets([]string) (map[string]string, error) {
+func testSecretCommand(t *testing.T) *secretCommand {
+	t.Helper()
+	s := newSecretCommand()
+	s.lockFile = filepath.Join(t.TempDir(), "refresh.lock")
+	return s
+}
+
+func (c testClient) ResolveSecrets(context.Context, []string) (map[string]string, error) {
 	if c.onResolve != nil {
 		c.onResolve()
 	}
 	return map[string]string{"op://Example/Service/password": "value"}, c.err
 }
-func (c testClient) ResolveFiles([]string) (map[string][]byte, error) {
+func (c testClient) ResolveFiles(context.Context, []string) (map[string][]byte, error) {
 	return map[string][]byte{"op://Example/Service/archive.bin": {0, 0xff}}, c.fileErr
 }
 
@@ -39,7 +47,7 @@ func (m *testSystemd) ApplyOutputChanges(outputs []systemd.Output) (systemd.Outc
 
 func TestSecretRunPassesProcessedOutputs(t *testing.T) {
 	dir := t.TempDir()
-	s := newSecretCommand()
+	s := testSecretCommand(t)
 	s.configFile = filepath.Join(dir, "config")
 	if err := os.WriteFile(s.configFile, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -58,7 +66,7 @@ func TestSecretRunPassesProcessedOutputs(t *testing.T) {
 		SystemdIntegration: config.SystemdIntegration{Enable: true},
 	}
 	s.loadConfig = func(string) (*config.Config, error) { return cfg, nil }
-	s.newClient = func(string) (secrets.SecretClient, error) {
+	s.newClient = func(context.Context, string) (secrets.SecretClient, error) {
 		return testClient{onResolve: func() {
 			// Change inputs after preflight to detect a second resolution during publication.
 			cfg.Defaults["dir"] = "changed"
@@ -146,10 +154,10 @@ func runProviderFailure(t *testing.T, kind opnixerrors.ProviderErrorKind, source
 		failure.Reference = cfg.Secrets[0].Reference
 		client.err = resolutionErr
 	}
-	s := newSecretCommand()
+	s := testSecretCommand(t)
 	s.configFile, s.tokenFile, s.outputDir = filepath.Join(dir, "config"), filepath.Join(dir, "token"), dir
 	s.loadConfig = func(string) (*config.Config, error) { return cfg, nil }
-	s.newClient = func(string) (secrets.SecretClient, error) { return client, nil }
+	s.newClient = func(context.Context, string) (secrets.SecretClient, error) { return client, nil }
 
 	code, diagnostic := runSecretDiagnostic(t, s)
 	for _, name := range []string{"field", "file", "app"} {
@@ -204,7 +212,7 @@ func TestSecretRunFailureDoesNotMutateOutput(t *testing.T) {
 		for _, existing := range []bool{false, true} {
 			t.Run(failure+map[bool]string{false: "-missing", true: "-existing"}[existing], func(t *testing.T) {
 				dir := t.TempDir()
-				s := newSecretCommand()
+				s := testSecretCommand(t)
 				s.configFile = filepath.Join(dir, "config")
 				if err := os.WriteFile(s.configFile, nil, 0600); err != nil {
 					t.Fatal(err)
@@ -227,7 +235,7 @@ func TestSecretRunFailureDoesNotMutateOutput(t *testing.T) {
 					client.err = errors.New("provider failed")
 				}
 				s.loadConfig = func(string) (*config.Config, error) { return cfg, nil }
-				s.newClient = func(string) (secrets.SecretClient, error) { return client, nil }
+				s.newClient = func(context.Context, string) (secrets.SecretClient, error) { return client, nil }
 				if err := s.Run(); err == nil {
 					t.Fatal("expected processing failure")
 				}

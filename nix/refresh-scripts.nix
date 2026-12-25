@@ -4,6 +4,7 @@
   lib,
   opnix,
   tokenFile,
+  timeout,
   configFiles,
   outputDir ? null,
   outputMode ? "751",
@@ -19,7 +20,8 @@
     ${lib.optionalString home "$DRY_RUN_CMD "}${opnix} secret \
       --token-file ${lib.escapeShellArg tokenFile} \
       --config ${lib.escapeShellArg configFile} \
-      --output ${output}'';
+      --output ${output} \
+      --timeout ${lib.escapeShellArg timeout}'';
 
   refresh = ''
     ${lib.optionalString (!home) ''

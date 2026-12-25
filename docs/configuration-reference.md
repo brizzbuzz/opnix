@@ -765,6 +765,18 @@ services.onepassword-secrets = {
 };
 ```
 
+### Concurrent refreshes and timeouts
+
+Each `opnix secret` invocation takes an OS advisory lock **before retrieval** and holds it through publication, service dispatch, checkpointing and optional status recording. This keeps a slower earlier request from overwriting a later refresh and prevents two processes from saving competing snapshots of the same change state.
+
+- The scope is one OS account on one host, even for unrelated configurations. Boot, polling, watcher and manual root invocations share `/var/run/opnix-refresh.lock`. Other users use `.local/state/opnix/refresh.lock` under their account home. Reserve these paths; do not point outputs at them or remove a lock file to unblock a run. The kernel releases the lock when the process closes it or exits.
+- A competing run waits up to 30 seconds, then exits 1 with `failure=lock_timeout` without retrieving, publishing or updating status. Wait for the other run to finish and retry. For `failure=lock`, check directory access and that the lock is an owner-only regular file owned by the invoking user.
+- Each configuration in a module wrapper is a separate invocation. A waiting run still performs its own retrieval. Different users, older binaries and programs that do not take this lock are not coordinated. Do not share outputs or state across those writers.
+
+The provider deadline defaults to **five minutes** per invocation. Set `opnix secret --timeout 10m` or the module's top-level `timeout = "10m";` on NixOS, nix-darwin or Home Manager. Use `--timeout 0` or `timeout = "0";` for the previous unlimited behavior. Module durations use whole numbers with `ms`, `s`, `m` or `h` units.
+
+The deadline starts after locking and loading configuration. It covers client setup, output preflight, field and file retrieval and retry waits. It is cooperative: an unresponsive SDK call or local filesystem operation can delay return. Late results are rejected before publication. On `failure=timeout` (exit 1), previous files and change checkpoints remain in place. Check connectivity and retry; increase the budget for large batches if needed. The deadline does not interrupt publication, service actions or status recording. Supervisor timeouts remain independent. This option does not change `opnix env`.
+
 ### Reading refresh summaries
 
 `opnix secret` writes diagnostics to stderr, not stdout. It reports one outcome per configuration, without logging unit names, file paths, hashes, references, values or raw provider and service errors.

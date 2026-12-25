@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -72,7 +73,7 @@ func TestLocalStatus(t *testing.T) {
 	var clientErr error
 	refresh := func(want int) {
 		t.Helper()
-		s := newSecretCommand()
+		s := testSecretCommand(t)
 		s.now = clock
 		s.loadConfig = func(string) (*config.Config, error) {
 			return &config.Config{
@@ -80,7 +81,7 @@ func TestLocalStatus(t *testing.T) {
 				SystemdIntegration: config.SystemdIntegration{Enable: true},
 			}, nil
 		}
-		s.newClient = func(string) (secrets.SecretClient, error) { return testClient{}, clientErr }
+		s.newClient = func(context.Context, string) (secrets.SecretClient, error) { return testClient{}, clientErr }
 		s.systemdFactory = func(config.SystemdIntegration) (systemdManager, error) { return manager, nil }
 		code, _, diag := captureCommand(t, s, "--output", base, "--status-dir", dir)
 		if code != want || strings.Contains(diag, "status not recorded") {
@@ -137,7 +138,7 @@ func TestLocalStatus(t *testing.T) {
 	if code != 1 || out != "" || strings.Contains(diag, "private-") {
 		t.Fatal("unsafe corrupt status diagnostic")
 	}
-	s := newSecretCommand()
+	s := testSecretCommand(t)
 	s.loadConfig = func(string) (*config.Config, error) { return nil, errors.New("private-config") }
 	code, _, diag = captureCommand(t, s, "--status-dir", dir)
 	if code != 1 || !strings.Contains(diag, "status not recorded") || strings.Contains(diag, "private-") {

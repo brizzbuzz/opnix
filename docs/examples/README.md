@@ -50,6 +50,15 @@ This NixOS example assumes a local helper that reads a credential file and sets 
 
 After a successful run the unit becomes inactive. A later token change starts it again, even if an operator stopped it. To react to rendered content instead, set `templates.<name>.services.reconcile.startOnChange = true` and point `LoadCredential` at the template path. A successful dispatch means systemd accepted the request; check the unit result separately.
 
+### Allow more time for a large refresh
+
+```nix
+# Applies to each boot, polling and watcher retrieval.
+services.onepassword-secrets.timeout = "10m";
+```
+
+For an equivalent manual run, use `opnix secret --config secrets.json --timeout 10m` under the same account. The [lock wait](../configuration-reference.md#concurrent-refreshes-and-timeouts) is separate from the retrieval deadline.
+
 ### Poll for remote changes on NixOS
 
 Polling is off by default. To enable it for an existing configuration:
