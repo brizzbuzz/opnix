@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -17,7 +18,7 @@ import (
 const defaultTokenPath = "/etc/opnix-token"
 
 type secretProcessor interface {
-	Process(*config.Config) (*secrets.ProcessResult, error)
+	ProcessContext(context.Context, *config.Config) (*secrets.ProcessResult, error)
 }
 
 type systemdManager interface {
@@ -30,10 +31,12 @@ type secretCommand struct {
 	outputDir  string
 	tokenFile  string
 	statusDir  string
+	lockFile   string
+	timeout    time.Duration
 	now        func() time.Time
 
 	loadConfig       func(string) (*config.Config, error)
-	newClient        func(string) (secrets.SecretClient, error)
+	newClient        func(context.Context, string) (secrets.SecretClient, error)
 	processorFactory func(secrets.SecretClient, string) secretProcessor
 	systemdFactory   func(config.SystemdIntegration) (systemdManager, error)
 }
@@ -46,12 +49,13 @@ func newSecretCommand() *secretCommand {
 
 	sc.fs.StringVar(&sc.configFile, "config", "secrets.json", "Path to secrets configuration file")
 	sc.fs.StringVar(&sc.outputDir, "output", "secrets", "Directory to store retrieved secrets")
+	sc.fs.DurationVar(&sc.timeout, "timeout", 5*time.Minute, "Provider timeout for this refresh (0 disables)")
 	sc.fs.StringVar(&sc.statusDir, "status-dir", "", "Record a private refresh snapshot for this scope")
 	sc.fs.StringVar(&sc.tokenFile, "token-file", defaultTokenPath, "Path to file containing 1Password service account token")
 
 	sc.loadConfig = config.Load
-	sc.newClient = func(path string) (secrets.SecretClient, error) {
-		return onepass.NewClient(path)
+	sc.newClient = func(ctx context.Context, path string) (secrets.SecretClient, error) {
+		return onepass.NewClientContext(ctx, path)
 	}
 	sc.processorFactory = func(client secrets.SecretClient, outputDir string) secretProcessor {
 		return secrets.NewProcessor(client, outputDir)
@@ -66,12 +70,29 @@ func newSecretCommand() *secretCommand {
 func (s *secretCommand) Name() string { return s.fs.Name() }
 
 func (s *secretCommand) Init(args []string) error {
-	return s.fs.Parse(args)
+	if err := s.fs.Parse(args); err != nil {
+		return err
+	}
+	if s.timeout < 0 {
+		return fmt.Errorf("--timeout must be non-negative")
+	}
+	return nil
 }
 
 func (s *secretCommand) Run() error {
+	wait, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	lock, err := acquireRefreshLock(wait, s.lockFile)
+	cancel()
+	if err == context.DeadlineExceeded {
+		return fmt.Errorf("refresh=failed failure=lock_timeout; another refresh is running")
+	}
+	if err != nil {
+		return fmt.Errorf("refresh=failed failure=lock; check lock ownership and permissions")
+	}
+	defer func() { _ = lock.Close() }()
+
 	report := refreshReport{outcome: status.Failed}
-	err := s.refresh(&report)
+	err = s.refresh(&report)
 	if s.statusDir != "" {
 		if saveErr := status.Save(s.statusDir, s.now(), report.outcome, report.pending); saveErr != nil {
 			fmt.Fprintln(os.Stderr, "WARNING: status not recorded; check directory privacy and record integrity")
@@ -86,7 +107,16 @@ func (s *secretCommand) refresh(report *refreshReport) error {
 		return fmt.Errorf("refresh=failed failure=configuration; check configuration access and declarations")
 	}
 	report.requested = len(cfg.Secrets) + len(cfg.Templates)
-	client, err := s.newClient(s.tokenFile)
+	ctx := context.Background()
+	if s.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
+	client, err := s.newClient(ctx, s.tokenFile)
+	if ctx.Err() != nil {
+		return report.failure("timeout", ctx.Err())
+	}
 	if err != nil {
 		if access, ok := err.(*errors.OpnixError); ok && access.Component == "authentication" {
 			reason := "token file unreadable"
@@ -105,8 +135,11 @@ func (s *secretCommand) refresh(report *refreshReport) error {
 		return report.failure("client", err)
 	}
 
-	result, err := s.processorFactory(client, s.outputDir).Process(cfg)
+	result, err := s.processorFactory(client, s.outputDir).ProcessContext(ctx, cfg)
 	if err != nil {
+		if err == context.DeadlineExceeded {
+			return report.failure("timeout", err)
+		}
 		if publication, ok := err.(*secrets.PublicationError); ok {
 			report.published = publication.Completed
 			return report.failure("publication", err)

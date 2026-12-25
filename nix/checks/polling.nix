@@ -14,6 +14,7 @@
     esac
   '';
   opnix = pkgs.writeShellScript "fake-opnix" ''
+    if [ "$8 $9" != "--timeout 10m" ]; then exit 97; fi
     case "$5" in
       external.json)
         echo external >> trace
@@ -29,6 +30,7 @@
       inherit (pkgs) lib;
       inherit opnix systemctl;
       tokenFile = "./absent-token";
+      timeout = "10m";
       outputDir = "./poll-outputs";
       group = "onepassword-secrets";
       configFiles = ["external.json" "declarative.json"];

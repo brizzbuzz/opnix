@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -71,7 +72,7 @@ exit 0
 			if tc.name == "retry" {
 				cfg.SystemdIntegration.ErrorHandling.MaxRetries = 2
 			}
-			s := newSecretCommand()
+			s := testSecretCommand(t)
 			s.outputDir = dir
 			s.loadConfig = func(string) (*config.Config, error) {
 				if tc.name == "config" {
@@ -79,7 +80,7 @@ exit 0
 				}
 				return cfg, nil
 			}
-			s.newClient = func(string) (secrets.SecretClient, error) {
+			s.newClient = func(context.Context, string) (secrets.SecretClient, error) {
 				if tc.name == "client" {
 					return nil, errors.New("raw private-token")
 				}

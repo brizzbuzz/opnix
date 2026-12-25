@@ -101,6 +101,8 @@ in {
       example = [./personal-secrets.json ./work-secrets.json];
     };
 
+    timeout = import ./timeout-option.nix lib;
+
     tokenFile = lib.mkOption {
       type = lib.types.path;
       default = "/etc/opnix-token";
@@ -308,7 +310,7 @@ in {
         lib.hm.dag.entryAfter ["createOpnixDirs"]
         (import ./refresh-scripts.nix {
           inherit lib;
-          inherit (cfg) tokenFile;
+          inherit (cfg) tokenFile timeout;
           configFiles = allConfigFiles;
           opnix = "${pkgsWithOverlay.opnix}/bin/opnix";
         }).refresh;

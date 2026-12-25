@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,7 @@ func TestTokenAvailability(t *testing.T) {
 				"templates":[{"name":"app","path":"private-template","content":"fixture"}]
 			}`)
 			write("private-field", "old-value")
-			s := newSecretCommand()
+			s := testSecretCommand(t)
 			s.configFile = filepath.Join(dir, "config")
 			s.outputDir = dir
 			s.tokenFile = filepath.Join(dir, "private-token")
@@ -54,7 +55,7 @@ func TestTokenAvailability(t *testing.T) {
 			case "override":
 				t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "synthetic-override")
 			}
-			s.newClient = func(path string) (secrets.SecretClient, error) {
+			s.newClient = func(_ context.Context, path string) (secrets.SecretClient, error) {
 				token, err := onepass.GetToken(path)
 				if err != nil {
 					return nil, err

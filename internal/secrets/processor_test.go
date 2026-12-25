@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,7 +23,7 @@ type mockClient struct {
 	fileCalls    int
 }
 
-func (m *mockClient) ResolveFiles(references []string) (map[string][]byte, error) {
+func (m *mockClient) ResolveFiles(_ context.Context, references []string) (map[string][]byte, error) {
 	m.fileCalls++
 	if m.fileErr != nil {
 		return nil, m.fileErr
@@ -48,7 +49,7 @@ func (m *mockClient) ResolveSecret(reference string) (string, error) {
 	return "", fmt.Errorf("secret not found")
 }
 
-func (m *mockClient) ResolveSecrets(references []string) (map[string]string, error) {
+func (m *mockClient) ResolveSecrets(_ context.Context, references []string) (map[string]string, error) {
 	if m.resolveErr != nil {
 		return nil, m.resolveErr
 	}

@@ -74,6 +74,8 @@ in {
   options.services.onepassword-secrets = {
     enable = lib.mkEnableOption "1Password secrets integration";
 
+    timeout = import ./timeout-option.nix lib;
+
     tokenFile = lib.mkOption {
       type = lib.types.path;
       default = "/etc/opnix-token";
@@ -460,7 +462,7 @@ in {
 
       scripts = import ./refresh-scripts.nix {
         inherit lib;
-        inherit (cfg) tokenFile outputDir;
+        inherit (cfg) tokenFile outputDir timeout;
         configFiles = allConfigFiles;
         group = opnixGroup;
         opnix = "${pkgsWithOverlay.opnix}/bin/opnix";

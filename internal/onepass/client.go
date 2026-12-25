@@ -68,7 +68,6 @@ var (
 			files:   items.Files(),
 		}, nil
 	}
-	retrySleep = time.Sleep
 )
 
 // GetToken retrieves token from environment or file
@@ -107,13 +106,18 @@ func GetToken(tokenFile string) (string, error) {
 }
 
 func NewClient(tokenFile string) (*Client, error) {
+	return NewClientContext(context.Background(), tokenFile)
+}
+
+// NewClientContext initializes the SDK within the caller's retrieval budget.
+func NewClientContext(ctx context.Context, tokenFile string) (*Client, error) {
 	token, err := GetToken(tokenFile)
 	if err != nil {
 		return nil, err
 	}
 
-	apis, err := retryOperation(defaultInitAttempts, "Initializing 1Password client", func() (sdkAPIs, error) {
-		return newSDKClient(context.Background(), token)
+	apis, err := retryOperation(ctx, defaultInitAttempts, "Initializing 1Password client", func() (sdkAPIs, error) {
+		return newSDKClient(ctx, token)
 	})
 	if err != nil {
 		return nil, errors.OnePasswordError(
@@ -127,18 +131,22 @@ func NewClient(tokenFile string) (*Client, error) {
 }
 
 func (c *Client) ResolveSecret(reference string) (string, error) {
-	secrets, err := c.ResolveSecrets([]string{reference})
+	secrets, err := c.ResolveSecrets(context.Background(), []string{reference})
 	if err != nil {
 		return "", err
 	}
 	return secrets[reference], nil
 }
 
-func (c *Client) ResolveSecrets(references []string) (map[string]string, error) {
-	response, err := retryOperation(defaultResolveAttempts, "Resolving 1Password references", func() (onepassword.ResolveAllResponse, error) {
-		return c.secrets.ResolveAll(context.Background(), references)
+// ResolveSecrets resolves a batch of field references within ctx.
+func (c *Client) ResolveSecrets(ctx context.Context, references []string) (map[string]string, error) {
+	response, err := retryOperation(ctx, defaultResolveAttempts, "Resolving 1Password references", func() (onepassword.ResolveAllResponse, error) {
+		return c.secrets.ResolveAll(ctx, references)
 	}, shouldRetryProviderError)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errors.OnePasswordError(
 			"Resolving 1Password secrets",
 			"Failed to resolve 1Password references",
@@ -182,12 +190,15 @@ func (c *Client) ResolveSecrets(references []string) (map[string]string, error) 
 	return resolved, nil
 }
 
-func (c *Client) ResolveFiles(references []string) (map[string][]byte, error) {
-	ctx := context.Background()
-	vaults, err := retryOperation(defaultResolveAttempts, "Listing 1Password vaults", func() ([]onepassword.VaultOverview, error) {
+// ResolveFiles resolves file references within ctx, sharing lookups per batch.
+func (c *Client) ResolveFiles(ctx context.Context, references []string) (map[string][]byte, error) {
+	vaults, err := retryOperation(ctx, defaultResolveAttempts, "Listing 1Password vaults", func() ([]onepassword.VaultOverview, error) {
 		return c.vaults.List(ctx)
 	}, shouldRetryProviderError)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errors.OnePasswordError(
 			"Resolving 1Password files",
 			"Failed to list 1Password vaults",
@@ -201,6 +212,9 @@ func (c *Client) ResolveFiles(references []string) (map[string][]byte, error) {
 	var failures []*errors.ProviderError
 
 	for _, reference := range references {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		vaultSelector, itemSelector, sectionSelector, fileSelector, parseErr := parseFileReference(reference)
 		if parseErr != nil {
 			failures = append(failures, &errors.ProviderError{
@@ -217,7 +231,7 @@ func (c *Client) ResolveFiles(references []string) (map[string][]byte, error) {
 
 		itemOverviews, ok := itemsByVault[vault.ID]
 		if !ok {
-			itemOverviews, err = retryOperation(defaultResolveAttempts, "Listing 1Password items", func() ([]onepassword.ItemOverview, error) {
+			itemOverviews, err = retryOperation(ctx, defaultResolveAttempts, "Listing 1Password items", func() ([]onepassword.ItemOverview, error) {
 				return c.items.List(ctx, vault.ID)
 			}, shouldRetryProviderError)
 			if err != nil {
@@ -236,7 +250,7 @@ func (c *Client) ResolveFiles(references []string) (map[string][]byte, error) {
 		cacheKey := vault.ID + "/" + itemOverview.ID
 		item, ok := itemCache[cacheKey]
 		if !ok {
-			item, err = retryOperation(defaultResolveAttempts, "Reading 1Password item", func() (onepassword.Item, error) {
+			item, err = retryOperation(ctx, defaultResolveAttempts, "Reading 1Password item", func() (onepassword.Item, error) {
 				return c.items.Get(ctx, vault.ID, itemOverview.ID)
 			}, shouldRetryProviderError)
 			if err != nil {
@@ -260,7 +274,7 @@ func (c *Client) ResolveFiles(references []string) (map[string][]byte, error) {
 			continue
 		}
 
-		content, readErr := retryOperation(defaultResolveAttempts, "Reading 1Password file", func() ([]byte, error) {
+		content, readErr := retryOperation(ctx, defaultResolveAttempts, "Reading 1Password file", func() ([]byte, error) {
 			return c.files.Read(ctx, vault.ID, itemOverview.ID, attributes)
 		}, shouldRetryProviderError)
 		if readErr != nil {
@@ -270,6 +284,9 @@ func (c *Client) ResolveFiles(references []string) (map[string][]byte, error) {
 		resolved[reference] = content
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(failures) > 0 {
 		return nil, &errors.ProviderResolutionError{Failures: failures}
 	}
@@ -379,12 +396,18 @@ func classifyFileProviderError(reference, operation string, err error) *errors.P
 	return &errors.ProviderError{Kind: errors.ProviderErrorTransient, Reference: reference, Issue: operation, Cause: err}
 }
 
-func retryOperation[T any](attempts int, operation string, fn func() (T, error), shouldRetry ...func(error) bool) (T, error) {
+func retryOperation[T any](ctx context.Context, attempts int, operation string, fn func() (T, error), shouldRetry ...func(error) bool) (T, error) {
 	var zero T
 	var lastErr error
 
 	for attempt := 1; attempt <= attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
 		value, err := fn()
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
 		if err == nil {
 			return value, nil
 		}
@@ -398,7 +421,11 @@ func retryOperation[T any](attempts int, operation string, fn func() (T, error),
 		}
 
 		fmt.Fprintf(os.Stderr, "WARNING: %s attempt %d/%d failed; retrying\n", operation, attempt, attempts)
-		retrySleep(time.Duration(attempt) * time.Second)
+		select {
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-time.After(time.Duration(attempt) * time.Second):
+		}
 	}
 
 	return zero, fmt.Errorf("%s failed after %d attempts: %w", operation, attempts, lastErr)
