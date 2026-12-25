@@ -6,6 +6,7 @@
     test "$7" = "$expectedOutput"
     test "$8 $9" = "--timeout 5m"
     echo called >> calls
+    exit "''${fixtureStatus:-0}"
   '';
   wrapper = name: options: let
     scripts = import ../refresh-scripts.nix ({
@@ -21,6 +22,7 @@
       chown() { :; }
       chmod() { :; }
       ${scripts.refresh}
+      echo activated > later-step
     '';
   system = {
     outputDir = "./outputs";
@@ -29,11 +31,23 @@
 in
   pkgs.runCommand "opnix-refresh-check" {} ''
     export DRY_RUN_CMD=""
+    homeScript=${wrapper "home-manager" {}}
     runWrapper() {
       local expected=$1 actual=0
       : > calls
+      : > later-step
       "$script" >stdout 2>stderr || actual=$?
       test "$actual" = "$expected"
+      if [ "$script" = "$homeScript" ]; then
+        if [ "$expected" = 0 ]; then
+          test "$(<later-step)" = activated || {
+            echo "Home Manager skipped the later activation step" >&2
+            exit 1
+          }
+        else
+          test ! -s later-step
+        fi
+      fi
     }
 
     checkRefresh() {
@@ -67,9 +81,11 @@ in
       test ! -s stderr
     }
 
-    checkRefresh ${wrapper "home-manager" {}} "$HOME"
-    : > calls
-    OP_SERVICE_ACCOUNT_TOKEN=synthetic DRY_RUN_CMD=echo ${wrapper "home-manager" {}} >stdout
+    script=$homeScript
+    checkRefresh "$script" "$HOME"
+    OP_SERVICE_ACCOUNT_TOKEN=synthetic fixtureStatus=75 runWrapper 75
+    test "$(<calls)" = called
+    OP_SERVICE_ACCOUNT_TOKEN=synthetic DRY_RUN_CMD=echo runWrapper 0
     test ! -s calls
     grep -Fq -- '--output' stdout
     checkRefresh ${wrapper "nixos" system} ./outputs

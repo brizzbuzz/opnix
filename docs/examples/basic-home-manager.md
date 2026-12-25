@@ -9,6 +9,8 @@ This example demonstrates how to set up OpNix with Home Manager for managing use
 - Personal secrets stored in 1Password (SSH keys, API tokens, etc.)
 - OpNix token accessible to your user account
 
+On a first activation without a token file or environment override, OpNix warns and skips retrieval. Home Manager still runs later activation steps. For example, an unrelated step can finish even if your SSH key is missing. Configure the token and rerun activation before using the key. An empty or unreadable token file still fails activation.
+
 ## 1Password Setup
 
 Create items in your 1Password vault for personal secrets:
