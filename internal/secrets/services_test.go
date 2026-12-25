@@ -13,6 +13,8 @@ import (
 func TestServiceValidationBeforePublication(t *testing.T) {
 	const ref = "op://Example/Service/password"
 	for _, tc := range []struct{ name, first, second string }{
+		{"inconsistent start permission", `{"app":{"startOnChange":true}}`, `["app"]`},
+		{"invalid start permission", `{"app":{"startOnChange":"true"}}`, "null"},
 		{"invalid list entry", `["app",42]`, "null"},
 		{"invalid option", `{"app":{"restart":"false"}}`, "null"},
 		{"invalid dependency", `{"app":{"after":["network.target",null]}}`, "null"},

@@ -19,6 +19,12 @@
               description = "Whether to restart the service when this output changes";
             };
 
+            startOnChange = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Start this service if inactive when the output changes, even if deliberately stopped. Active services keep their configured action.";
+            };
+
             signal = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
               default = null;

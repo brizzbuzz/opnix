@@ -108,7 +108,7 @@ func (m *Manager) planChanges(outputs []Output) (*changePlan, error) {
 func (m *Manager) dispatch(plan *changePlan) error {
 	for _, name := range slices.Sorted(maps.Keys(plan.units)) {
 		unit := plan.units[name]
-		recoverService, statusErr := m.shouldRecoverService(name)
+		start, statusErr := m.shouldStartService(name, unit.changed && unit.action.StartOnChange)
 		if statusErr != nil {
 			if !m.config.ErrorHandling.ContinueOnError {
 				return statusErr
@@ -118,7 +118,7 @@ func (m *Manager) dispatch(plan *changePlan) error {
 			fmt.Fprintf(os.Stderr, "WARNING: Failed to determine recovery state for %s: %v\n", name, statusErr)
 		}
 		action := unit.action
-		if recoverService {
+		if start {
 			action = ServiceAction{ServicePolicy: config.ServicePolicy{Name: name}, Start: true}
 		} else if !unit.changed {
 			continue
