@@ -169,7 +169,7 @@ func runSecretDiagnostic(t *testing.T, s *secretCommand) (int, string) {
 	return code, diagnostic
 }
 
-func captureCommand(t *testing.T, cmd command) (int, string, string) {
+func captureCommand(t *testing.T, cmd command, args ...string) (int, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	open := func(name string) *os.File {
@@ -195,7 +195,7 @@ func captureCommand(t *testing.T, cmd command) (int, string, string) {
 	oldErr, oldOut := os.Stderr, os.Stdout
 	os.Stderr, os.Stdout = stderr, stdout
 	defer func() { os.Stderr, os.Stdout = oldErr, oldOut }()
-	code := run([]string{"opnix", cmd.Name()}, []command{cmd})
+	code := run(append([]string{"opnix", cmd.Name()}, args...), []command{cmd})
 	return code, read(stdout), strings.TrimSpace(read(stderr))
 }
 

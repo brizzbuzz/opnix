@@ -22,6 +22,7 @@ type command interface {
 func main() {
 	cmds := []command{
 		newSecretCommand(),
+		newStatusCommand(),
 		newTokenCommand(),
 		newEnvCommand(),
 	}
@@ -48,6 +49,7 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "Usage: opnix <command> [options]\n\n")
 	fmt.Fprintf(os.Stderr, "Available commands:\n")
 	fmt.Fprintf(os.Stderr, "  secret     Manage and retrieve secrets from 1Password\n")
+	fmt.Fprintf(os.Stderr, "  status     Read a local refresh snapshot\n")
 	fmt.Fprintf(os.Stderr, "  token set  Store the 1Password service account token\n")
 	fmt.Fprintf(os.Stderr, "  env        Resolve environment variables for development shells\n\n")
 	fmt.Fprintf(os.Stderr, "Use 'opnix <command> --help' for command-specific help\n")
