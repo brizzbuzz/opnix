@@ -152,7 +152,8 @@ Fields:
       # Main site certificates
       exampleComCert = {
         reference = "op://Homelab/SSL-Example-Com/certificate";
-        variables = { domain = "example.com"; };
+        path = ""; # Use pathTemplate instead of the legacy key-based path.
+        variables = { domain = "example.com"; name = "certificate"; };
         owner = "caddy";
         group = "caddy";
         mode = "0644";
@@ -161,7 +162,8 @@ Fields:
       
       exampleComKey = {
         reference = "op://Homelab/SSL-Example-Com/private-key";
-        variables = { domain = "example.com"; };
+        path = ""; # Use pathTemplate instead of the legacy key-based path.
+        variables = { domain = "example.com"; name = "private-key"; };
         owner = "caddy";
         group = "caddy";
         mode = "0600";
@@ -171,7 +173,8 @@ Fields:
       # API subdomain certificates
       apiExampleComCert = {
         reference = "op://Homelab/SSL-API-Example-Com/certificate";
-        variables = { domain = "api.example.com"; };
+        path = ""; # Use pathTemplate instead of the legacy key-based path.
+        variables = { domain = "api.example.com"; name = "certificate"; };
         owner = "caddy";
         group = "caddy";
         mode = "0644";
@@ -180,7 +183,8 @@ Fields:
       
       apiExampleComKey = {
         reference = "op://Homelab/SSL-API-Example-Com/private-key";
-        variables = { domain = "api.example.com"; };
+        path = ""; # Use pathTemplate instead of the legacy key-based path.
+        variables = { domain = "api.example.com"; name = "private-key"; };
         owner = "caddy";
         group = "caddy";
         mode = "0600";

@@ -5,6 +5,10 @@
   ...
 }: let
   cfg = config.services.onepassword-secrets;
+  paths = import ./secret-paths.nix {
+    inherit lib;
+    inherit (cfg) outputDir defaults pathTemplate;
+  };
 
   servicesOption = output:
     lib.mkOption {
@@ -130,7 +134,7 @@ in {
           path = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
-            description = "Custom path for the secret file. If null, uses pathTemplate or outputDir + secret name";
+            description = "Custom path for the secret file. Null uses the secret name under outputDir; an empty string selects pathTemplate";
             example = "/etc/ssl/certs/app.pem";
           };
 
@@ -213,7 +217,7 @@ in {
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = ''
-        Path template for secrets when no explicit path is specified.
+        Fallback for secrets with path = "". Omitted paths retain the secret name.
         Variables can be substituted using {variable} syntax.
       '';
       example = "/etc/secrets/{service}/{name}";
@@ -397,17 +401,12 @@ in {
           cfg.templates
         else {};
     }
-    # Always define secretPaths to prevent evaluation errors (fixes MMI-88, MMI-92)
-    (lib.mkIf (cfg.enable && cfg.secrets != {}) {
+    {
       services.onepassword-secrets.secretPaths =
-        lib.mapAttrs (
-          name: secret:
-            if secret.path != null
-            then secret.path
-            else "${cfg.outputDir}/${name}"
-        )
-        (validateSecretKeys cfg.secrets);
-    })
+        if cfg.enable
+        then lib.mapAttrs paths.destination (validateSecretKeys cfg.secrets)
+        else {};
+    }
 
     # Main configuration only when enabled
     (lib.mkIf cfg.enable (let
@@ -426,10 +425,7 @@ in {
             secrets =
               lib.mapAttrsToList (name: secret: {
                 inherit name;
-                path =
-                  if secret.path != null
-                  then secret.path
-                  else name;
+                path = paths.input name secret;
                 reference = secret.reference;
                 kind = secret.kind;
                 owner = secret.owner;

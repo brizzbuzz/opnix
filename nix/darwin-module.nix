@@ -5,6 +5,10 @@
   ...
 }: let
   cfg = config.services.onepassword-secrets;
+  paths = import ./secret-paths.nix {
+    inherit lib;
+    inherit (cfg) outputDir;
+  };
 
   # Validate that secret keys use proper Nix variable naming (camelCase)
   # Valid: databasePassword, sslCert, myApiKey
@@ -246,18 +250,10 @@ in {
           cfg.templates
         else {};
     }
-    # Always define secretPaths to prevent evaluation errors (fixes MMI-87)
     {
       services.onepassword-secrets.secretPaths =
-        if cfg.enable && cfg.secrets != {}
-        then
-          lib.mapAttrs (
-            name: secret:
-              if secret.path != null
-              then secret.path
-              else "${cfg.outputDir}/${name}"
-          )
-          (validateSecretKeys cfg.secrets)
+        if cfg.enable
+        then lib.mapAttrs paths.destination (validateSecretKeys cfg.secrets)
         else {};
     }
 
@@ -278,10 +274,7 @@ in {
             secrets =
               lib.mapAttrsToList (name: secret: {
                 inherit name;
-                path =
-                  if secret.path != null
-                  then secret.path
-                  else name;
+                path = paths.input name secret;
                 reference = secret.reference;
                 kind = secret.kind;
                 owner = secret.owner;

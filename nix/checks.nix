@@ -3,6 +3,11 @@
   nixpkgs,
   system,
   buildOpnix,
+  paths ?
+    import ./checks/paths.nix {
+      inherit pkgs;
+      inherit (buildOpnix) src;
+    },
 }:
 {
   refresh = import ./checks/refresh.nix {inherit pkgs;};
@@ -111,13 +116,15 @@
             home.username = "opnix-test";
             programs.onepassword-secrets = {
               enable = true;
-              secrets = {
-                defaultSecret.reference = "op://Example/Service/password";
-                fileSecret = {
-                  reference = "op://Example/Document/archive.bin";
-                  kind = "file";
+              secrets =
+                paths.secrets
+                // {
+                  defaultSecret.reference = "op://Example/Service/password";
+                  fileSecret = {
+                    reference = "op://Example/Document/archive.bin";
+                    kind = "file";
+                  };
                 };
-              };
               templates.appConfig = {
                 path = ".config/app.conf";
                 content = "password=${hmConfig.programs.onepassword-secrets.placeholder.defaultSecret}";
@@ -161,13 +168,23 @@
           };
           config.services.onepassword-secrets = {
             enable = true;
-            secrets = {
-              defaultSecret.reference = "op://Example/Service/password";
-              fileSecret = {
-                reference = "op://Example/Document/archive.bin";
-                kind = "file";
+            secrets =
+              paths.secrets
+              // {
+                expandedSecret = {
+                  reference = "op://Example/Service/password";
+                  path = "{prefix}/{key}";
+                  variables = {
+                    prefix = "nested";
+                    key = "token";
+                  };
+                };
+                defaultSecret.reference = "op://Example/Service/password";
+                fileSecret = {
+                  reference = "op://Example/Document/archive.bin";
+                  kind = "file";
+                };
               };
-            };
             templates.appConfig = {
               path = "app.conf";
               content = "password=${darwinConfig.services.onepassword-secrets.placeholder.defaultSecret}";
@@ -198,6 +215,7 @@ in {
           else "users"
         }" and .mode == "0600")
         ' "$config_file" >/dev/null
+        ${paths.check hmConfig.programs.onepassword-secrets hmConfig.home.homeDirectory}
         touch $out
       '';
 
@@ -224,6 +242,7 @@ in {
           any(.secrets[]; .name == "fileSecret" and .kind == "file") and
           any(.templates[]; .name == "appConfig" and .path == "/usr/local/var/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services == ["com.example.app"])
         ' "$config_file" >/dev/null
+        ${paths.check darwinConfig.services.onepassword-secrets darwinConfig.services.onepassword-secrets.outputDir}
         touch $out
       '';
 })
@@ -237,17 +256,39 @@ in {
           system.stateVersion = "26.05";
           services.onepassword-secrets = {
             enable = true;
-            secrets.testSecret = {
-              reference = "op://Example/Service/password";
-              services.example = {};
-              services.shared.startOnChange = true;
-              services.shared.after = ["z.service" "common.target" "opnix-secrets.service"];
+            pathTemplate = "{dir}/{key}";
+            defaults = {
+              dir = "{service}/tls";
+              service = "web";
+              key = "default";
             };
-            secrets.testFile = {
-              reference = "op://Example/Document/archive.bin";
-              kind = "file";
-              services = ["example" "listOnly"];
-            };
+            secrets =
+              paths.secrets
+              // {
+                fallbackSecret = {
+                  reference = "op://Example/Service/password";
+                  path = "";
+                  variables = {
+                    service = "api";
+                    key = "cert";
+                  };
+                };
+                explicitSecret = {
+                  reference = "op://Example/Service/password";
+                  path = "{dir}/{service}/{key}";
+                };
+                testSecret = {
+                  reference = "op://Example/Service/password";
+                  services.example = {};
+                  services.shared.startOnChange = true;
+                  services.shared.after = ["z.service" "common.target" "opnix-secrets.service"];
+                };
+                testFile = {
+                  reference = "op://Example/Document/archive.bin";
+                  kind = "file";
+                  services = ["example" "listOnly"];
+                };
+              };
             templates.appConfig = {
               path = "app.conf";
               content = "password=${config.services.onepassword-secrets.placeholder.testSecret}";
@@ -281,6 +322,9 @@ in {
   };
 in {
   module-evaluation =
+    assert defaultPollingConfig.services.onepassword-secrets.secretPaths.testSecret == "/var/lib/opnix/secrets/testSecret";
+    assert defaultPollingConfig.services.onepassword-secrets.secretPaths.fallbackSecret == "/var/lib/opnix/secrets/api/tls/cert";
+    assert defaultPollingConfig.services.onepassword-secrets.secretPaths.explicitSecret == "/var/lib/opnix/secrets/web/tls/web/default";
     assert !(defaultPollingConfig.services.onepassword-secrets.placeholder ? testFile);
     assert defaultPollingConfig.services.onepassword-secrets.placeholder.testSecret == "<OPNIX:36f0f4b6056ac4d0a4b7dbb7c94597c1d44c9d6c84dc370121deedbde5049560>";
     assert defaultPollingConfig.services.onepassword-secrets.templatePaths.appConfig == "/var/lib/opnix/secrets/app.conf";
@@ -313,6 +357,7 @@ in {
           any(.templates[]; .name == "appConfig" and .services.shared.startOnChange == true) and
           any(.templates[]; .name == "appConfig" and .path == "/var/lib/opnix/secrets/app.conf" and .content == ("password=" + $marker) and .owner == "root" and .group == "root" and .mode == "0600" and .services.example.restart == true)
         ' "$config_file" >/dev/null
+        ${paths.check defaultPollingConfig.services.onepassword-secrets defaultPollingConfig.services.onepassword-secrets.outputDir}
         touch $out
       '';
 })

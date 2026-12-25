@@ -297,14 +297,17 @@ Fields:
 let
   databases = {
     app_production = {
+      secretKey = "appProductionPassword";
       user = "app_user";
       passwordRef = "op://Homelab/App-Production-DB/password";
     };
     analytics = {
+      secretKey = "analyticsPassword";
       user = "analytics_user";
       passwordRef = "op://Homelab/Analytics-DB/password";
     };
     sessions = {
+      secretKey = "sessionsPassword";
       user = "sessions_user";
       passwordRef = "op://Homelab/Sessions-DB/password";
     };
@@ -320,7 +323,7 @@ in {
     secrets = 
       # PostgreSQL superuser password
       {
-        "postgres-superuser-password" = {
+        postgresSuperuserPassword = {
           reference = "op://Homelab/PostgreSQL-Main/password";
           path = "/run/secrets/postgres/superuser-password";
           owner = "postgres";
@@ -331,8 +334,9 @@ in {
       } //
       # Generate secrets for each database
       (lib.mapAttrs' (dbName: dbConfig: 
-        lib.nameValuePair "db-${dbName}-password" {
+        lib.nameValuePair dbConfig.secretKey {
           reference = dbConfig.passwordRef;
+          path = ""; # Opt in to pathTemplate.
           variables = { database = dbName; name = "password"; };
           owner = "postgres";
           group = "postgres";
@@ -349,11 +353,11 @@ in {
     # Create initialization script for all databases
     initialScript = pkgs.writeText "postgres-multi-init.sql" ''
       -- Set postgres superuser password
-      ALTER USER postgres PASSWORD '$(cat ${config.services.onepassword-secrets.secretPaths."postgres-superuser-password"})';
+      ALTER USER postgres PASSWORD '$(cat ${config.services.onepassword-secrets.secretPaths.postgresSuperuserPassword})';
       
       ${lib.concatMapStringsSep "\n" (dbName: let
         dbConfig = databases.${dbName};
-        passwordPath = config.services.onepassword-secrets.secretPaths."db-${dbName}-password";
+        passwordPath = config.services.onepassword-secrets.secretPaths.${dbConfig.secretKey};
       in ''
         -- Create database ${dbName}
         CREATE DATABASE ${dbName};
